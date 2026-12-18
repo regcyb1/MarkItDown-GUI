@@ -136,6 +136,10 @@ fn convert_one(job: &Job, cli: &Cli, opts: &ConvertOptions) -> Result<String> {
         }
         return Ok(format!("{} ({tag})", job.src.display()));
     }
+    if r.markdown.trim().is_empty() {
+        // An empty .md file looks like success; report it instead.
+        bail!("no text found, nothing written ({})", r.warnings.join(" "));
+    }
     let dest = write_markdown(job, cli.output.as_deref(), &r.markdown)?;
     for w in &r.warnings {
         eprintln!("      warning: {w}");

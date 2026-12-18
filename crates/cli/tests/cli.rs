@@ -159,3 +159,20 @@ fn no_ocr_flag_skips_image_text() {
         "ImageSize: 1000x300\n"
     );
 }
+
+#[test]
+fn blank_result_is_reported_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("scanned.pdf");
+    std::fs::copy(fixture("pdf/scanned.pdf"), &src).unwrap();
+    let out = docdrop()
+        .arg(&src)
+        .args(["--no-ocr", "--backend", "native"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("no text found, nothing written"), "{err}");
+    assert!(!dir.path().join("scanned.md").exists());
+}

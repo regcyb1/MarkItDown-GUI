@@ -70,6 +70,10 @@ async function convertItem(item) {
       backendName: settings.backend,
       ocr: settings.ocr,
     });
+    if (!item.result.markdown.trim()) {
+      // Never save an empty .md: show why instead.
+      throw item.result.warnings.join(" ") || "No text found in this file.";
+    }
     item.status = "done";
     if (item.autoSave) await saveItem(item, { quiet: true });
     if (selectedId === null) selectedId = item.id;
