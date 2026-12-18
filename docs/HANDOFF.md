@@ -2,32 +2,29 @@
 
 > Builder fills this in at the end of each round. Reset to this template after the task is merged.
 
-**Task:** T_._ — <name>
-**Branch:** task/<ID>-<short-name>
+**Task:** T0.1 + T0.2 + T0.3 — Repo setup (bundled: all tiny, no code)
+**Branch:** task/T0-repo-setup
 **Round:** 1
 
 ## What I changed
-- 
+- Cargo workspace: `crates/core` (lib `docdrop-core`), `crates/cli` (bin `docdrop`), shared `[workspace.package]`.
+- `.gitignore`, `rust-toolchain.toml` (stable + rustfmt/clippy), `rustfmt.toml`.
+- `LICENSE` (MIT, Sudip Regmi), `NOTICE` (MarkItDown MIT + non-affiliation + anytomd Apache-2.0), `README.md`.
+- `.github/workflows/ci.yml` (fmt/clippy/test on ubuntu + windows), `.github/dependabot.yml` (cargo + actions).
 
 ## How to test it
 ```bash
-cargo test --workspace
+cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
-Manual check (if any):
-- 
 
 ## Checks
-- [ ] cargo fmt
-- [ ] cargo clippy -D warnings
-- [ ] cargo test
+- [x] cargo fmt
+- [x] cargo clippy -D warnings
+- [x] cargo test
 
 ## Decisions / assumptions
-- 
-
-## Replies to review findings (round 2+)
-| Finding | Action |
-|---|---|
-|  |  |
+- Bundled three Phase-0 tasks in one branch: none contain logic.
+- `rust-version = 1.89` because `anytomd` (T1.4) needs it.
 
 ## Known gaps / follow-up tasks added to TASKS.md
-- 
+- T0.3 "workflow green on a PR" cannot be verified: no GitHub remote yet. Human must push.

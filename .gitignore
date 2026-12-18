@@ -1,0 +1,7 @@
+/target
+**/node_modules
+/app/src-tauri/target
+/app/dist
+.env
+.env.*
+.DS_Store

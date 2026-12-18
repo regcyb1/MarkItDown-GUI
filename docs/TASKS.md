@@ -7,17 +7,17 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 0 — Repo setup
 
-- [ ] **T0.1 Workspace skeleton**
+- [x] **T0.1 Workspace skeleton**
   Cargo workspace with `crates/core` (lib) and `crates/cli` (bin). `.gitignore`, `rust-toolchain.toml` (stable), `rustfmt.toml`.
   *Accept:* `cargo build`, `cargo test`, `cargo clippy -D warnings` pass on an empty project.
 
-- [ ] **T0.2 License & notice**
+- [x] **T0.2 License & notice**
   `LICENSE` (MIT, owner's name), `NOTICE` with Microsoft MarkItDown MIT attribution, README with name, purpose, "powered by Microsoft's open-source MarkItDown", no Microsoft branding.
   *Accept:* files exist; README renders on GitHub.
 
-- [ ] **T0.3 CI**
+- [r] **T0.3 CI**
   GitHub Actions: fmt check, clippy, test on Windows + Ubuntu. Dependabot for cargo (+ npm later).
-  *Accept:* workflow green on a PR.
+  *Accept:* workflow green on a PR. *(Blocked: needs GitHub remote; human to push.)*
 
 ## Phase 1 — Core library
 
