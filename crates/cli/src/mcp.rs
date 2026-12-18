@@ -11,24 +11,33 @@ use anyhow::Result;
 use docdrop_core::{convert_file, ConvertOptions};
 use serde_json::{json, Value};
 
-const PROTOCOL: &str = "2025-06-18";
+/// Protocol versions we speak, newest first.
+const PROTOCOLS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+/// Longest Markdown returned in one reply (characters); longer output is cut with a note.
+const MAX_TEXT_CHARS: usize = 1_000_000;
 const TOOL: &str = "convert_to_markdown";
 
 /// Serve requests until stdin closes.
 pub fn run(base: ConvertOptions) -> Result<()> {
-    let stdin = std::io::stdin();
+    let mut stdin = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        if stdin.read_until(b'\n', &mut buf)? == 0 {
+            return Ok(()); // EOF
         }
-        if let Some(reply) = handle(&line, &base) {
+        // A bad line gets a parse error; the server keeps going.
+        let reply = match std::str::from_utf8(&buf) {
+            Ok(line) if line.trim().is_empty() => continue,
+            Ok(line) => handle(line, &base),
+            Err(_) => Some(error(Value::Null, -32700, "parse error: not UTF-8")),
+        };
+        if let Some(reply) = reply {
             writeln!(out, "{reply}")?;
             out.flush()?;
         }
     }
-    Ok(())
 }
 
 /// One JSON-RPC message in, at most one reply out (notifications get none).
@@ -37,15 +46,30 @@ pub fn handle(line: &str, base: &ConvertOptions) -> Option<Value> {
         Ok(v) => v,
         Err(_) => return Some(error(Value::Null, -32700, "parse error")),
     };
+    if !msg.is_object() {
+        return Some(error(
+            Value::Null,
+            -32600,
+            "invalid request (batches are not supported)",
+        ));
+    }
     let id = msg.get("id").cloned();
-    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let method = msg.get("method").and_then(Value::as_str);
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     let id = id?; // notification (e.g. notifications/initialized): no reply
+    let Some(method) = method else {
+        return Some(error(id, -32600, "invalid request: no method"));
+    };
     let result = match method {
         "initialize" => {
             let asked = params.get("protocolVersion").and_then(Value::as_str);
+            // Echo the client's version only if we speak it; else offer our newest.
+            let version = PROTOCOLS
+                .iter()
+                .find(|v| Some(**v) == asked)
+                .unwrap_or(&PROTOCOLS[0]);
             json!({
-                "protocolVersion": asked.unwrap_or(PROTOCOL),
+                "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "docdrop", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": "Convert local documents (PDF, Office, EPUB, email, images with OCR, …) to Markdown."
@@ -53,7 +77,13 @@ pub fn handle(line: &str, base: &ConvertOptions) -> Option<Value> {
         }
         "ping" => json!({}),
         "tools/list" => json!({ "tools": [tool_schema()] }),
-        "tools/call" => call(&params, base),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            if name != TOOL {
+                return Some(error(id, -32602, &format!("unknown tool: {name}")));
+            }
+            call(&params, base)
+        }
         _ => return Some(error(id, -32601, &format!("method not found: {method}"))),
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
@@ -88,10 +118,6 @@ fn tool_schema() -> Value {
 
 fn call(params: &Value, base: &ConvertOptions) -> Value {
     let outcome = (|| -> Result<String, String> {
-        let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-        if name != TOOL {
-            return Err(format!("unknown tool: {name}"));
-        }
         let args = params.get("arguments").cloned().unwrap_or(Value::Null);
         let uri = args
             .get("uri")
@@ -110,6 +136,10 @@ fn call(params: &Value, base: &ConvertOptions) -> Value {
             return Err(format!("No text found. {}", r.warnings.join(" ")));
         }
         let mut text = r.markdown;
+        if text.chars().count() > MAX_TEXT_CHARS {
+            text = text.chars().take(MAX_TEXT_CHARS).collect();
+            text.push_str("\n\n<!-- docdrop: output cut at 1,000,000 characters -->\n");
+        }
         if !r.warnings.is_empty() {
             text.push_str(&format!(
                 "\n\n<!-- docdrop warnings: {} -->\n",
@@ -124,19 +154,60 @@ fn call(params: &Value, base: &ConvertOptions) -> Value {
     }
 }
 
-/// A local path from a plain path or `file://` URI. Network URIs are refused.
+/// An absolute local path from a plain path or `file://` URI. Anything that
+/// could reach the network (URLs, `file://host/…`, Windows UNC/device paths,
+/// macOS `/net/…` automounts) is refused.
 fn local_path(uri: &str) -> Result<PathBuf, String> {
-    if let Some(rest) = uri.strip_prefix("file://") {
-        // file:///abs/path or file://localhost/abs/path
-        let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-        return Ok(PathBuf::from(percent_decode(rest)));
-    }
-    if uri.contains("://") || uri.starts_with("data:") {
+    let path = if let Some(rest) = uri.strip_prefix("file://") {
+        // file:///abs/path or file://localhost/abs/path; any other host is remote.
+        let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+            return Err(format!(
+                "Only local files are supported, not files on \"{host}\"."
+            ));
+        }
+        let mut p = percent_decode(path);
+        // file:///C:/x.pdf → C:/x.pdf
+        let b = p.as_bytes();
+        if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
+            p.remove(0);
+        }
+        p
+    } else if uri.contains("://") || uri.starts_with("data:") {
         return Err("Only local files are supported (DocDrop works offline). \
                     Download the file first, then pass its path."
             .into());
+    } else {
+        uri.to_string()
+    };
+    check_local(&path)?;
+    Ok(PathBuf::from(path))
+}
+
+/// Refuse relative paths and anything that names a network location.
+fn check_local(path: &str) -> Result<(), String> {
+    let remote = path.starts_with("\\\\")
+        || path.starts_with("//")
+        || path.starts_with("/net/")
+        || path.to_ascii_lowercase().starts_with("\\\\?\\unc\\");
+    if remote {
+        return Err(
+            "Network paths are not supported; copy the file to this computer first.".into(),
+        );
     }
-    Ok(PathBuf::from(uri))
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        if let Some(Component::Prefix(p)) = std::path::Path::new(path).components().next() {
+            if !matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+                return Err("Network and device paths are not supported.".into());
+            }
+        }
+    }
+    if !std::path::Path::new(path).is_absolute() {
+        return Err(format!("Give an absolute path (got \"{path}\")."));
+    }
+    Ok(())
 }
 
 fn percent_decode(s: &str) -> String {
@@ -168,20 +239,31 @@ mod tests {
 
     #[test]
     fn uris() {
+        #[cfg(unix)]
+        {
+            let ok = |u: &str, p: &str| assert_eq!(local_path(u).unwrap(), PathBuf::from(p), "{u}");
+            ok("/a/b c.pdf", "/a/b c.pdf");
+            ok("file:///a/b%20c.pdf", "/a/b c.pdf");
+            ok("file://localhost/a.pdf", "/a.pdf");
+        }
+        #[cfg(windows)]
         assert_eq!(
-            local_path("/a/b c.pdf").unwrap(),
-            PathBuf::from("/a/b c.pdf")
+            local_path("file:///C:/x.pdf").unwrap(),
+            PathBuf::from("C:/x.pdf")
         );
-        assert_eq!(
-            local_path("file:///a/b%20c.pdf").unwrap(),
-            PathBuf::from("/a/b c.pdf")
-        );
-        assert_eq!(
-            local_path("file://localhost/a.pdf").unwrap(),
-            PathBuf::from("/a.pdf")
-        );
-        assert!(local_path("https://example.com/a.pdf").is_err());
-        assert!(local_path("data:text/plain,hi").is_err());
+        for bad in [
+            "https://example.com/a.pdf",
+            "data:text/plain,hi",
+            "file://server/share/a.pdf",
+            "file:////server/share/a.pdf",
+            r"\\server\share\a.pdf",
+            r"\\?\UNC\server\share\a.pdf",
+            "//server/share/a.pdf",
+            "/net/server/a.pdf",
+            "relative/a.pdf",
+        ] {
+            assert!(local_path(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -189,6 +271,16 @@ mod tests {
         let o = ConvertOptions::default();
         let init = handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#, &o).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+        let future = handle(r#"{"jsonrpc":"2.0","id":9,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#, &o).unwrap();
+        assert_eq!(future["result"]["protocolVersion"], PROTOCOLS[0]);
+        assert_eq!(handle("[1,2]", &o).unwrap()["error"]["code"], -32600);
+        assert_eq!(handle(r#"{"id":5}"#, &o).unwrap()["error"]["code"], -32600);
+        let tool = handle(
+            r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"x"}}"#,
+            &o,
+        )
+        .unwrap();
+        assert_eq!(tool["error"]["code"], -32602);
         assert_eq!(init["result"]["serverInfo"]["name"], "docdrop");
         assert!(handle(
             r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,

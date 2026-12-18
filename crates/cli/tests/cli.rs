@@ -239,6 +239,7 @@ fn mcp_server_converts_a_file() {
         r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
     )
     .unwrap();
+    stdin.write_all(b"\xff\xfe not utf-8\n").unwrap(); // must not kill the server
     writeln!(stdin, "{call}").unwrap();
     drop(stdin); // EOF: server exits after answering
     let lines: Vec<serde_json::Value> = BufReader::new(child.stdout.take().unwrap())
@@ -246,8 +247,9 @@ fn mcp_server_converts_a_file() {
         .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
         .collect();
     assert!(child.wait().unwrap().success());
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
     assert_eq!(lines[0]["id"], 1);
-    let text = lines[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(lines[1]["error"]["code"], -32700);
+    let text = lines[2]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("| Apple |"), "{text}");
 }
