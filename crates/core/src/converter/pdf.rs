@@ -61,6 +61,8 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
     let count = doc.page_count().map_err(|e| e.to_string())?;
     let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), ocr::MAX_OCR_IMAGES);
     let (mut unreadable, mut needed) = (0, 0);
+    // Same OCR error on many pages → one warning listing the pages.
+    let mut ocr_errors: Vec<(String, Vec<usize>)> = Vec::new();
     for p in 0..count {
         let mut page = doc
             .to_markdown(p, &opts)
@@ -74,7 +76,10 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
                 match page_text(&doc, p, engine) {
                     Ok(t) if !t.is_empty() => page = t,
                     Ok(_) => {}
-                    Err(e) => warnings.push(format!("Page {}: OCR failed ({e}).", p + 1)),
+                    Err(e) => match ocr_errors.iter_mut().find(|(m, _)| *m == e) {
+                        Some((_, pages)) => pages.push(p + 1),
+                        None => ocr_errors.push((e, vec![p + 1])),
+                    },
                 }
             }
             Some(engine) => {
@@ -95,6 +100,14 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
         }
         out.push(page);
     }
+    for (e, pages) in ocr_errors {
+        let list: Vec<String> = pages.iter().take(10).map(usize::to_string).collect();
+        let more = if pages.len() > 10 { ", …" } else { "" };
+        warnings.push(format!(
+            "OCR failed on page(s) {}{more}: {e}",
+            list.join(", ")
+        ));
+    }
     if unreadable > 0 {
         warnings.push(format!(
             "{unreadable} page(s) had unreadable text (fonts without a character map, or a \
@@ -108,12 +121,9 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
             ocr::MAX_OCR_IMAGES
         ));
     }
-    // All pages blank → "" (not a string of page breaks), so callers see "no text".
-    let markdown = if out.iter().all(String::is_empty) {
-        String::new()
-    } else {
-        out.join(PAGE_BREAK)
-    };
+    // Blank pages are left out, so an all-blank PDF gives "" (not page breaks).
+    out.retain(|p| !p.is_empty());
+    let markdown = out.join(PAGE_BREAK);
     Ok((markdown, warnings, needed))
 }
 
@@ -298,6 +308,16 @@ mod tests {
         let (md, w) = convert(&two, &o).unwrap();
         assert_eq!(md, "", "blank pages must not become page breaks");
         assert!(w.iter().any(|w| w.contains("not valid")), "{w:?}");
+        if crate::ocr::tests::tesseract_engine("eng").is_some() {
+            let zzz = ConvertOptions {
+                ocr_lang: Some("zzz".into()),
+                ..Default::default()
+            };
+            let (_, w) = convert(&two, &zzz).unwrap();
+            let fails: Vec<_> = w.iter().filter(|w| w.contains("OCR failed")).collect();
+            assert_eq!(fails.len(), 1, "{w:?}");
+            assert!(fails[0].contains("page(s) 1, 2:"), "{w:?}");
+        }
         let (md, w) = convert(&two, &no_ocr()).unwrap();
         assert_eq!(md, "");
         assert_eq!(w.len(), 1, "{w:?}");
