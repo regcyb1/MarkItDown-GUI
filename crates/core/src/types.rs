@@ -121,6 +121,9 @@ pub struct ConvertOptions {
     /// Folder with the OCR model files; `None` = search the usual places
     /// (see [`crate::find_ocr_models`]).
     pub ocr_models: Option<std::path::PathBuf>,
+    /// Tesseract OCR languages (e.g. `nep`, `hin+eng`) for non-Latin scripts;
+    /// needs `tesseract` installed. `None` = built-in OCR (Latin script).
+    pub ocr_lang: Option<String>,
 }
 
 impl Default for ConvertOptions {
@@ -133,6 +136,7 @@ impl Default for ConvertOptions {
             timeout_secs: 120,
             ocr: true,
             ocr_models: None,
+            ocr_lang: None,
         }
     }
 }

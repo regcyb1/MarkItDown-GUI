@@ -69,6 +69,7 @@ async function convertItem(item) {
       path: item.path,
       backendName: settings.backend,
       ocr: settings.ocr,
+      ocrLang: settings.ocrLang || null,
     });
     if (!item.result.markdown.trim()) {
       // Never save an empty .md: show why instead.
@@ -199,6 +200,7 @@ function renderSettings() {
   $("output-path").textContent = settings.outputDir || "(none)";
   $("backend").value = settings.backend;
   $("ocr-on").checked = settings.ocr;
+  $("ocr-lang").value = settings.ocrLang || "";
   $("watch-on").checked = settings.watchOn;
   $("watch-path").textContent = settings.watchDir || "(none)";
 }
@@ -280,6 +282,10 @@ function wire() {
   };
   $("ocr-on").onchange = (e) => {
     settings.ocr = e.target.checked;
+    saveSettings();
+  };
+  $("ocr-lang").onchange = (e) => {
+    settings.ocrLang = e.target.value.trim();
     saveSettings();
   };
   $("watch-on").onchange = async (e) => {

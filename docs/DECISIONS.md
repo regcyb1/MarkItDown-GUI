@@ -156,3 +156,18 @@ the required attribution in NOTICE; our code stays MIT. Release CLI/app size gro
 Tag `v*` → GitHub Actions builds the app with `tauri-action` (macOS arm64 + x64, Windows, Linux) and CLI
 archives (binary + `models/`) into a **draft** release; a human publishes it. Builds are unsigned for now
 (README explains Gatekeeper/SmartScreen); code signing is a later task. Changelog: Keep a Changelog.
+
+---
+
+## ADR-010 — Page OCR and optional Tesseract for non-Latin scripts (T7.12)
+**Status:** Accepted (owner: "do what's possible")
+
+- PDF pages with no usable text (fewer than 16 visible characters, or >25% replacement marks because the
+  fonts have no character map) are drawn with `pdf_oxide`'s pure-Rust renderer (200 dpi, 16 MP cap) and
+  OCR'd whole. Pages still junk after OCR are dropped with one warning instead of emitting `????`.
+- `ocrs` reads Latin script only. `ConvertOptions::ocr_lang` (CLI `--ocr-lang`, app "OCR language")
+  switches OCR to an **installed** `tesseract` with those language codes (validated `[A-Za-z0-9_+]`,
+  passed as separate args, timeout + kill via the shared runner). Not bundled: keeps the app pure Rust
+  and small; users install `tesseract` + language packs themselves.
+- Executable search adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` (and Tesseract's
+  Windows folder) because GUI apps get a minimal PATH. Also fixes finding `markitdown` from the app.

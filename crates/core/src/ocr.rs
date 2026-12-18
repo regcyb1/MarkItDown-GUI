@@ -1,6 +1,8 @@
-//! Text recognition (OCR) with the pure-Rust `ocrs` engine.
+//! Text recognition (OCR): the pure-Rust `ocrs` engine (Latin script) by
+//! default, or an installed Tesseract when the user picks OCR languages
+//! (`ocr_lang`, e.g. `nep` or `hin+eng`).
 //!
-//! The two model files are never downloaded at runtime: they ship next to the
+//! The ocrs model files are never downloaded at runtime: they ship next to the
 //! program (or in the app bundle) and are fetched once by
 //! `scripts/fetch_ocr_models.sh` during development.
 
@@ -56,13 +58,73 @@ fn first_with_models(dirs: Vec<PathBuf>) -> Option<PathBuf> {
         .find(|d| d.join(DETECTION_MODEL).is_file() && d.join(RECOGNITION_MODEL).is_file())
 }
 
+/// An OCR engine ready to read images.
+#[derive(Clone)]
+pub(crate) enum Ocr {
+    /// Built-in, pure Rust, Latin script.
+    Ocrs(Arc<OcrEngine>),
+    /// Installed `tesseract` program with these languages (e.g. `nep+eng`).
+    Tesseract {
+        exe: PathBuf,
+        lang: String,
+        timeout_secs: u64,
+    },
+}
+
+impl Ocr {
+    /// Recognised text, one line per text line. Tiny images give "".
+    pub(crate) fn read(&self, img: &RgbImage) -> Result<String, String> {
+        match self {
+            Ocr::Ocrs(e) => read_text(e, img),
+            Ocr::Tesseract {
+                exe,
+                lang,
+                timeout_secs,
+            } => tesseract(exe, lang, *timeout_secs, img),
+        }
+    }
+}
+
 /// The OCR engine for these options: `Ok(None)` when OCR is switched off,
-/// `Err(warning)` when it is on but the models are missing or broken.
-/// Engines are loaded once per model folder and shared.
-pub(crate) fn engine(opts: &ConvertOptions) -> Result<Option<Arc<OcrEngine>>, String> {
+/// `Err(warning)` when it is on but can't run (models or Tesseract missing).
+pub(crate) fn engine(opts: &ConvertOptions) -> Result<Option<Ocr>, String> {
     if !opts.ocr {
         return Ok(None);
     }
+    match opts.ocr_lang.as_deref().map(str::trim) {
+        Some(lang) if !lang.is_empty() => {
+            if !valid_lang(lang) {
+                return Err(format!(
+                    "OCR language \"{lang}\" is not valid: use Tesseract codes like nep, hin or nep+eng."
+                ));
+            }
+            let exe = crate::converter::python::find_executable(Path::new("tesseract"))
+                .ok_or_else(|| {
+                    format!(
+                        "Text in images was not read: OCR language \"{lang}\" needs Tesseract \
+                     (macOS: brew install tesseract tesseract-lang)."
+                    )
+                })?;
+            Ok(Some(Ocr::Tesseract {
+                exe,
+                lang: lang.to_string(),
+                timeout_secs: opts.timeout_secs,
+            }))
+        }
+        _ => ocrs_engine(opts).map(|e| Some(Ocr::Ocrs(e))),
+    }
+}
+
+/// Tesseract language list: codes joined by `+` (letters, digits, `_`).
+fn valid_lang(lang: &str) -> bool {
+    lang.len() <= 64
+        && lang.split('+').all(|code| {
+            !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+/// Loads the ocrs models once per folder and shares the engine.
+fn ocrs_engine(opts: &ConvertOptions) -> Result<Arc<OcrEngine>, String> {
     let dir = find_ocr_models(opts.ocr_models.as_deref()).ok_or(MODELS_MISSING)?;
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<OcrEngine>>>> = OnceLock::new();
     let mut cache = CACHE
@@ -70,7 +132,7 @@ pub(crate) fn engine(opts: &ConvertOptions) -> Result<Option<Arc<OcrEngine>>, St
         .lock()
         .map_err(|_| "OCR engine is unavailable.".to_string())?;
     if let Some(e) = cache.get(&dir) {
-        return Ok(Some(e.clone()));
+        return Ok(e.clone());
     }
     let load = |name: &str| {
         rten::Model::load_file(dir.join(name))
@@ -84,7 +146,52 @@ pub(crate) fn engine(opts: &ConvertOptions) -> Result<Option<Arc<OcrEngine>>, St
     .map_err(|e| format!("Could not start OCR: {e}"))?;
     let engine = Arc::new(engine);
     cache.insert(dir, engine.clone());
-    Ok(Some(engine))
+    Ok(engine)
+}
+
+/// OCR one image with the `tesseract` program (PNG in a private temp dir).
+fn tesseract(exe: &Path, lang: &str, timeout_secs: u64, img: &RgbImage) -> Result<String, String> {
+    let (w, h) = img.dimensions();
+    if w < MIN_SIDE || h < MIN_SIDE {
+        return Ok(String::new());
+    }
+    if u64::from(w) * u64::from(h) > MAX_OCR_PIXELS {
+        return Err(format!("image too large for OCR ({w}x{h})"));
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("docdrop-ocr-")
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let png = dir.path().join("page.png");
+    img.save(&png).map_err(|e| e.to_string())?;
+    let args = [
+        png.as_os_str(),
+        "stdout".as_ref(),
+        "-l".as_ref(),
+        lang.as_ref(),
+    ];
+    let out = crate::converter::python::run_program(exe, &args, timeout_secs).map_err(|e| {
+        e.map_or_else(
+            || "Tesseract could not be started".to_string(),
+            |e| e.to_string(),
+        )
+    })?;
+    if !out.success {
+        let why = crate::converter::python::last_line(&out.stderr);
+        return Err(format!(
+            "Tesseract failed ({why}). Is the language pack for \"{lang}\" installed?"
+        ));
+    }
+    Ok(clean_lines(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Trim lines, drop empty and 1-character noise lines.
+fn clean_lines(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| l.chars().count() > 1)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Recognised text, one line per text line. Tiny images give "".
@@ -106,13 +213,8 @@ pub(crate) fn read_text(engine: &OcrEngine, img: &RgbImage) -> Result<String, St
         let texts = engine
             .recognize_text(&input, &lines)
             .map_err(|e| e.to_string())?;
-        let lines: Vec<String> = texts
-            .iter()
-            .flatten()
-            .map(|l| l.to_string().trim().to_string())
-            .filter(|l| l.chars().count() > 1)
-            .collect();
-        Ok(lines.join("\n"))
+        let lines: Vec<String> = texts.iter().flatten().map(|l| l.to_string()).collect();
+        Ok(clean_lines(&lines.join("\n")))
     }));
     run.unwrap_or_else(|_| Err("the OCR engine crashed on this image".into()))
 }
@@ -146,7 +248,7 @@ type OcrOutcome = Result<Option<String>, String>;
 /// image bytes and at most [`MAX_OCR_IMAGES`] distinct images are read.
 pub(crate) struct OcrDescriber {
     /// `Err` = OCR wanted but unavailable (reported once by the caller).
-    engine: Result<Arc<OcrEngine>, String>,
+    engine: Result<Ocr, String>,
     done: Mutex<HashMap<(usize, u64), OcrOutcome>>,
 }
 
@@ -158,7 +260,7 @@ pub(crate) const NO_MODELS: &str = "docdrop-ocr: unavailable: ";
 pub(crate) const OVER_BUDGET: &str = "docdrop-ocr: over budget";
 
 impl OcrDescriber {
-    pub(crate) fn new(engine: Result<Arc<OcrEngine>, String>) -> Self {
+    pub(crate) fn new(engine: Result<Ocr, String>) -> Self {
         Self {
             engine,
             done: Mutex::default(),
@@ -189,7 +291,7 @@ impl OcrDescriber {
         }
         // Failures are remembered too, so each picture is decoded at most once.
         let result = decode(bytes)
-            .and_then(|img| read_text(engine, &img))
+            .and_then(|img| engine.read(&img))
             .map(|t| (!t.is_empty()).then(|| t.replace('\n', " ")));
         lock()?.insert(key, result.clone());
         result
@@ -217,7 +319,7 @@ pub(crate) mod tests {
 
     /// The engine if models are installed; tests that need it skip otherwise.
     pub(crate) fn test_engine() -> Option<Arc<OcrEngine>> {
-        let e = engine(&ConvertOptions::default()).ok().flatten();
+        let e = ocrs_engine(&ConvertOptions::default()).ok();
         if e.is_none() {
             eprintln!("skipping OCR test: models not installed (scripts/fetch_ocr_models.sh)");
         }
@@ -266,7 +368,7 @@ pub(crate) mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/png/scan.png"),
         )
         .unwrap();
-        let d = OcrDescriber::new(Ok(e));
+        let d = OcrDescriber::new(Ok(Ocr::Ocrs(e)));
         let first = d.text_for(&scan).unwrap().unwrap();
         assert!(first.starts_with("Scanned Notice"), "{first}");
         // Repeats are served from the cache (fast even 1000 times).
@@ -300,5 +402,55 @@ pub(crate) mod tests {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/png/scan.png");
         let text = read_text(&e, &decode(&std::fs::read(p).unwrap()).unwrap()).unwrap();
         assert!(text.contains("The library opens at nine."), "{text}");
+    }
+
+    #[test]
+    fn ocr_language_validation() {
+        assert!(valid_lang("nep"));
+        assert!(valid_lang("hin+eng"));
+        assert!(valid_lang("chi_sim"));
+        for bad in ["", "+", "nep+", "-l", "../x", "a b", "nep;rm"] {
+            assert!(!valid_lang(bad), "{bad}");
+        }
+        let o = ConvertOptions {
+            ocr_lang: Some("-psm".into()),
+            ..Default::default()
+        };
+        assert!(engine(&o).err().unwrap().contains("not valid"));
+        let blank = ConvertOptions {
+            ocr_lang: Some("  ".into()),
+            ocr: false,
+            ..Default::default()
+        };
+        assert!(engine(&blank).unwrap().is_none());
+    }
+
+    /// Tesseract engine for `lang` if installed with that language, else skip.
+    pub(crate) fn tesseract_engine(lang: &str) -> Option<Ocr> {
+        let o = ConvertOptions {
+            ocr_lang: Some(lang.into()),
+            ..Default::default()
+        };
+        let e = engine(&o).ok().flatten();
+        if e.is_none() {
+            eprintln!("skipping Tesseract test: not installed");
+        }
+        e
+    }
+
+    #[test]
+    fn tesseract_reads_scan_and_reports_missing_language() {
+        let Some(e) = tesseract_engine("eng") else {
+            return;
+        };
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/png/scan.png");
+        let img = decode(&std::fs::read(p).unwrap()).unwrap();
+        let text = e.read(&img).unwrap();
+        assert!(text.contains("The library opens at nine."), "{text}");
+        let Some(missing) = tesseract_engine("zzz") else {
+            return;
+        };
+        let err = missing.read(&img).unwrap_err();
+        assert!(err.contains("language pack"), "{err}");
     }
 }

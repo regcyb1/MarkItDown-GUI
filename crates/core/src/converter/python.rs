@@ -82,17 +82,8 @@ impl Converter for PythonBackend {
         let path = dir.path().join(format!("input.{ext}"));
         std::fs::File::create(&path)?.write_all(input)?;
 
-        let mut cmd = Command::new(exe);
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-        let child = cmd
-            .arg(&path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|_| Self::unavailable())?;
-        let out = wait_with_timeout(child, Duration::from_secs(opts.timeout_secs))?;
+        let out = run_program(&exe, &[path.as_os_str()], opts.timeout_secs)
+            .map_err(|e| e.unwrap_or_else(Self::unavailable))?;
         if !out.success {
             return Err(ConvertError::ConversionFailed {
                 backend: "python",
@@ -109,10 +100,30 @@ impl Converter for PythonBackend {
     }
 }
 
-struct Output {
-    success: bool,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+pub(crate) struct Output {
+    pub success: bool,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Run `exe args…` (never through a shell) in its own process group, killing
+/// it after `timeout_secs`. `Err(None)` = the program could not be started.
+pub(crate) fn run_program(
+    exe: &Path,
+    args: &[&std::ffi::OsStr],
+    timeout_secs: u64,
+) -> Result<Output, Option<ConvertError>> {
+    let mut cmd = Command::new(exe);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let child = cmd
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| None)?;
+    wait_with_timeout(child, Duration::from_secs(timeout_secs)).map_err(Some)
 }
 
 /// Wait for `child` and its output, killing it once `timeout` passes.
@@ -130,7 +141,7 @@ fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<Output, Conv
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let timed_out = |child: &mut Child| {
-        tracing::warn!("markitdown timed out after {:?}; killing", timeout);
+        tracing::warn!("external program timed out after {:?}; killing", timeout);
         kill_tree(child);
         ConvertError::Timeout {
             secs: timeout.as_secs(),
@@ -185,7 +196,7 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
     rx
 }
 
-fn last_line(stderr: &[u8]) -> String {
+pub(crate) fn last_line(stderr: &[u8]) -> String {
     let s = String::from_utf8_lossy(stderr);
     let line = s
         .lines()
@@ -210,7 +221,9 @@ fn sanitize_ext(ext: &str) -> String {
     }
 }
 
-fn find_executable(program: &Path) -> Option<PathBuf> {
+/// Find `program` on PATH, then in common install folders: apps started from
+/// Finder or the Start menu get a minimal PATH without Homebrew or pipx.
+pub(crate) fn find_executable(program: &Path) -> Option<PathBuf> {
     let candidates = |base: PathBuf| -> Vec<PathBuf> {
         let mut v = vec![base.clone()];
         if cfg!(windows) && base.extension().is_none() {
@@ -225,8 +238,15 @@ fn find_executable(program: &Path) -> Option<PathBuf> {
             .into_iter()
             .find(|p| p.is_file());
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    dirs.extend(std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin")));
+    if cfg!(windows) {
+        dirs.push(PathBuf::from(r"C:\Program Files\Tesseract-OCR"));
+    }
+    dirs.into_iter()
         .flat_map(|dir| candidates(dir.join(program)))
         .find(|p| p.is_file())
 }

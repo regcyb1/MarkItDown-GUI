@@ -41,10 +41,12 @@ pub async fn convert(
     path: String,
     backend_name: String,
     ocr: bool,
+    ocr_lang: Option<String>,
 ) -> Result<ConvertResponse, String> {
     let opts = ConvertOptions {
         backend: backend(&backend_name),
         ocr,
+        ocr_lang,
         // Bundled models (Linux packages put resources where core doesn't look).
         ocr_models: app.path().resource_dir().ok().map(|d| d.join("models")),
         ..Default::default()

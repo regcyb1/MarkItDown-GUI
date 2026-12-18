@@ -38,6 +38,9 @@ struct Cli {
     /// Don't read text inside images and scanned PDF pages (faster).
     #[arg(long)]
     no_ocr: bool,
+    /// OCR languages for non-Latin text, as Tesseract codes (e.g. nep, hin+eng). Needs Tesseract.
+    #[arg(long, value_name = "LANGS")]
+    ocr_lang: Option<String>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -55,6 +58,9 @@ enum Command {
         /// Don't read text inside images and scanned PDF pages (faster).
         #[arg(long)]
         no_ocr: bool,
+        /// OCR languages for non-Latin text, as Tesseract codes (e.g. nep, hin+eng). Needs Tesseract.
+        #[arg(long, value_name = "LANGS")]
+        ocr_lang: Option<String>,
     },
 }
 
@@ -89,7 +95,10 @@ fn main() -> ExitCode {
             output,
             backend,
             no_ocr,
-        }) => watch::run(&dir, output.as_deref(), options(backend, no_ocr)).map(|()| true),
+            ocr_lang,
+        }) => {
+            watch::run(&dir, output.as_deref(), options(backend, no_ocr, ocr_lang)).map(|()| true)
+        }
         None => run(cli),
     };
     match result {
@@ -108,7 +117,7 @@ fn run(cli: Cli) -> Result<bool> {
     if jobs.is_empty() {
         bail!("no supported files found");
     }
-    let opts = options(cli.backend, cli.no_ocr);
+    let opts = options(cli.backend, cli.no_ocr, cli.ocr_lang.clone());
     let (mut ok, mut failed) = (0usize, 0usize);
     for job in &jobs {
         match convert_one(job, &cli, &opts) {
@@ -150,10 +159,11 @@ fn convert_one(job: &Job, cli: &Cli, opts: &ConvertOptions) -> Result<String> {
     ))
 }
 
-fn options(backend: Backend, no_ocr: bool) -> ConvertOptions {
+fn options(backend: Backend, no_ocr: bool, ocr_lang: Option<String>) -> ConvertOptions {
     ConvertOptions {
         backend: backend.into(),
         ocr: !no_ocr,
+        ocr_lang,
         ..Default::default()
     }
 }
