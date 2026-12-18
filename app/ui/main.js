@@ -5,6 +5,7 @@ const { open } = window.__TAURI__.dialog;
 const { getCurrentWebview } = window.__TAURI__.webview;
 
 const $ = (id) => document.getElementById(id);
+const previewGuard = makeLatestGuard();
 const CONCURRENCY = 2;
 
 // ---- settings (persisted in the webview's localStorage) ----
@@ -147,6 +148,7 @@ function renderQueue() {
 const selected = () => items.find((i) => i.id === selectedId);
 
 async function renderPreview() {
+  const token = previewGuard.next();
   const item = selected();
   const md = item?.status === "done" ? item.result.markdown : "";
   $("copy").disabled = $("save").disabled = !md;
@@ -163,7 +165,9 @@ async function renderPreview() {
         (r.warnings.length ? ` · Warnings: ${r.warnings.join("; ")}` : "")
       : `${item.path} · ${STATUS_TEXT[item.status]}`;
   // render_markdown escapes any raw HTML from the document, so innerHTML is safe here.
-  $("rendered").innerHTML = md ? await invoke("render_markdown", { markdown: md }) : "";
+  const html = md ? await invoke("render_markdown", { markdown: md }) : "";
+  // Selection may have changed while rendering: only the latest call may paint.
+  if (previewGuard.isCurrent(token)) $("rendered").innerHTML = html;
 }
 
 function setMode(m) {

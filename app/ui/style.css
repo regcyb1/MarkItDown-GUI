@@ -8,6 +8,7 @@
           --accent: #4493f8; --ok: #3fb950; --bad: #f85149; --warn-bg: #3b2e00; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); height: 100vh; display: flex; flex-direction: column; }
 header { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
 header h1 { font-size: 18px; margin: 0; }

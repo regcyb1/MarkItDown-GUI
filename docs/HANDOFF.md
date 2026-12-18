@@ -151,3 +151,12 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 ## Known gaps
 - DMG bundling failed here (Finder AppleScript timeout in this environment); `.app` bundles fine.
 - Ctrl+V paste-a-path not done (T4.6). App not in CI yet (T4.7 added).
+
+**T4 — Round 2 replies**
+
+| Finding | Action |
+|---|---|
+| 1 sync commands block the window | Fixed. `expand_paths`, `render_markdown`, `save_markdown` are now async and run on `spawn_blocking` via `off_ui`. Test `commands_run_off_the_calling_thread`. |
+| 2 stale preview paints wrong document | Fixed. `ui/latest.js` guard: each `renderPreview` takes a token; HTML is applied only if still current. Node test `app/tests/latest.test.js` (`npm test`) reproduces render A → Clear → A resolves. |
+| 3 failed watch switch leaves old watcher | Fixed. `replace()` drops the old watcher before creating the new one; failure leaves none, matching the UI's "off". Test `failed_switch_stops_previous_watcher`. |
+| S settings `[hidden]` overridden | Fixed: `[hidden] { display: none !important; }`. |

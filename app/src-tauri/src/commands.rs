@@ -26,6 +26,13 @@ fn backend(name: &str) -> BackendChoice {
     }
 }
 
+/// Run blocking work (disk, parsing) on a worker thread, never on the UI/IPC thread.
+async fn off_ui<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| "The task stopped unexpectedly.".to_string())
+}
+
 /// Convert one file on a worker thread so the UI never blocks.
 #[tauri::command]
 pub async fn convert(path: String, backend_name: String) -> Result<ConvertResponse, String> {
@@ -49,7 +56,11 @@ pub async fn convert(path: String, backend_name: String) -> Result<ConvertRespon
 /// Turn dropped/picked paths into a flat file list: folders are searched
 /// recursively for supported files; plain files are kept as they are.
 #[tauri::command]
-pub fn expand_paths(paths: Vec<String>) -> Vec<String> {
+pub async fn expand_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    off_ui(move || expand(paths)).await
+}
+
+fn expand(paths: Vec<String>) -> Vec<String> {
     let mut out = Vec::new();
     for p in paths.iter().map(PathBuf::from) {
         if p.is_dir() {
@@ -79,9 +90,13 @@ pub async fn python_available() -> bool {
 /// Markdown → HTML for the preview. Raw HTML from documents is shown as
 /// text, never rendered, so a document can't inject markup or scripts.
 #[tauri::command]
-pub fn render_markdown(markdown: String) -> String {
+pub async fn render_markdown(markdown: String) -> Result<String, String> {
+    off_ui(move || render(&markdown)).await
+}
+
+fn render(markdown: &str) -> String {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
-    let events = Parser::new_ext(&markdown, opts).map(|e| match e {
+    let events = Parser::new_ext(markdown, opts).map(|e| match e {
         Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
         other => other,
     });
@@ -93,14 +108,18 @@ pub fn render_markdown(markdown: String) -> String {
 /// Save Markdown next to the source file, or into `output_dir`.
 /// Returns the path written.
 #[tauri::command]
-pub fn save_markdown(
+pub async fn save_markdown(
     source: String,
     markdown: String,
     output_dir: Option<String>,
 ) -> Result<String, String> {
-    let source = Path::new(&source);
-    let dest = markdown_path(source, output_dir.as_deref().map(Path::new))?;
-    write_output(source, &dest, &markdown)
+    off_ui(move || save(&source, &markdown, output_dir.as_deref())).await?
+}
+
+fn save(source: &str, markdown: &str, output_dir: Option<&str>) -> Result<String, String> {
+    let source = Path::new(source);
+    let dest = markdown_path(source, output_dir.map(Path::new))?;
+    write_output(source, &dest, markdown)
         .map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
     Ok(dest.display().to_string())
 }
@@ -122,8 +141,7 @@ mod tests {
 
     #[test]
     fn preview_escapes_raw_html() {
-        let html =
-            render_markdown("# Hi\n\n<script>alert(1)</script>\n\n| a |\n|---|\n| b |\n".into());
+        let html = render("# Hi\n\n<script>alert(1)</script>\n\n| a |\n|---|\n| b |\n");
         assert!(html.contains("<h1>Hi</h1>"));
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<script>"));
@@ -149,10 +167,10 @@ mod tests {
         let src = dir.path().join("a.md");
         std::fs::write(&src, "keep").unwrap();
         let src_s = src.display().to_string();
-        assert!(save_markdown(src_s.clone(), "new".into(), None).is_err());
+        assert!(save(&src_s, "new", None).is_err());
         assert_eq!(std::fs::read_to_string(&src).unwrap(), "keep");
         let out = dir.path().join("out").display().to_string();
-        let saved = save_markdown(src_s, "new".into(), Some(out)).unwrap();
+        let saved = save(&src_s, "new", Some(&out)).unwrap();
         assert_eq!(std::fs::read_to_string(saved).unwrap(), "new");
     }
 
@@ -163,12 +181,20 @@ mod tests {
         for f in ["a.docx", "sub/b.csv", "c.md", "d.png"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
-        let got = expand_paths(vec![dir.path().display().to_string()]);
+        let got = expand(vec![dir.path().display().to_string()]);
         let names: Vec<_> = got
             .iter()
             .map(|p| Path::new(p).file_name().unwrap())
             .collect();
         assert_eq!(names, ["a.docx", "b.csv"]);
+    }
+
+    #[test]
+    fn commands_run_off_the_calling_thread() {
+        let caller = std::thread::current().id();
+        let worker =
+            tauri::async_runtime::block_on(off_ui(|| std::thread::current().id())).unwrap();
+        assert_ne!(caller, worker);
     }
 
     #[test]
