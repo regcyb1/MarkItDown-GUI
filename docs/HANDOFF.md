@@ -237,3 +237,48 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 | 2 | Junk filter dropped real "Q? A?" | `?` counts only in runs ≥3; needs ≥8 bad chars and >25%. |
 | 3 | Short real pages replaced by OCR | Whole-page OCR only for pages with no text or junk; short pages keep text (+ picture OCR). |
 | 4 | Same OCR failure repeated per page | Warnings de-duplicated. |
+
+---
+
+**Task:** T7.5 more native formats   **Branch:** task/T7.5-more-formats   **Round:** 1
+
+- New `Format`s: Ipynb, Xml, Rss, Code, Epub, Zip, Msg (detect by content first: EPUB/ZIP by zip contents,
+  MSG by OLE + `__substg1.0_`, RSS/Atom by root element, notebooks by `cells`+`nbformat`).
+- `converter/xml.rs` (quick-xml, already in tree via anytomd; no DTD/external entities), `epub.rs`
+  (container → OPF → spine; hrefs resolved inside the archive only), `archive.rs` (ZIP: each entry via
+  NativeBackend, one level, `## File:` sections, entries never touch disk), `rss.rs`, `msg.rs` (**new dep
+  `cfb`**, small pure-Rust OLE reader; streams capped 32 MB; attachments listed only).
+- Ipynb/Xml/Code go to anytomd (Code passes the real extension for the fence language).
+- Fixtures + MarkItDown goldens for each; parity floors set from measured scores (xml floor 0: upstream
+  echoes raw XML, we pretty-print).
+- Known: ZIP entries each get the full per-file limits (bounded by outer zip-bomb check + entry count).
+
+### T7.5 round 2 (fixes for Codex REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | XML pretty-print grows quadratically | XML and code no longer go through anytomd: new `converter/code.rs` fences the text verbatim (output ≈ input). Test with 1,000-deep nesting. |
+| 2 | EPUB spine repeats bypass budget | Each chapter path converted once; total chapter bytes capped by `max_unzipped_bytes`, warning when cut. Test: 100 refs → 1 copy. |
+| 3 | Substring detection | XML kind from the real root element (quick-xml, comments/doctype skipped; `<rss`/`<feed` without declaration too); notebook needs top-level `cells` array + `nbformat` (serde_json). Regression tests. |
+| 4 | Atom XHTML bodies lost | `Elem.inner` byte range; `type="xhtml"` (or element-only) bodies converted from the raw subtree. Test. |
+| 5 | Code extensions unsupported/unfenced | Own fence for every `CODE_EXTENSIONS` entry with a language tag; fence longer than any backtick run. Test over the full list. |
+| 6 | MSG silent truncation | Streams read to limit+1: over-limit → cut + warning; read errors → warning. MSG now returns warnings. Test. |
+| 7 | ANSI MSG decoded as UTF-8 | `001E` strings decoded with PidTagMessageCodepage / PidTagInternetCodepage (`codepage` + `encoding_rs`), Windows-1252 fallback. Test. |
+
+Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on merge (nested worktree confuses cargo). Legacy .doc/.ppt stay on Python (TASKS wording). New deps: `codepage`, `encoding_rs` (both tiny; encoding_rs already in tree via anytomd), `serde_json`.
+
+### T7.5 round 3 (fixes for Codex REVIEW round 2)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | HTML-only MSG body lost (non-UTF-8) | `decode_html`: UTF-8 if valid, else `<meta charset>`, else message code page; conversion errors → warning. Test. |
+| 2 | Feed conversion cubic | Child index (`kids`) built once; all child/link/body lookups use it. Test: 20,000 entries < 10 s (≈ instant). |
+| 3 | Atom `type="text"` parsed as HTML | Atom `content`/`summary`: `text` (default) literal, `html` escaped HTML, `xhtml` markup; RSS bodies stay HTML. Tests for all three. |
+
+### T7.5 round 4 (fix for Codex REVIEW round 3)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Non-UTF-8 feeds lose characters | `xml::decode`: BOM → valid UTF-8 → `<?xml encoding="…"?>` label (encoding_rs) → lossy. Used for feeds and plain XML. Tests: ISO-8859-1 feed keeps `Café`/`Résumé`/`Déjà vu`; BOM handling. |
+
+### T7.5 round 5 (fix for Codex REVIEW round 4)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Generic RDF/XML treated as RSS | `rdf` root is a feed only if it declares `http://purl.org/rss/1.0/`; otherwise XML. Tests: generic RDF → Xml, RSS 1.0 → Rss. |

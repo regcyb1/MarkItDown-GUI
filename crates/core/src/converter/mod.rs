@@ -1,9 +1,15 @@
 //! The [`Converter`] trait and its backends.
 
+mod archive;
+mod code;
+mod epub;
 mod image;
+mod msg;
 pub mod native;
 mod pdf;
 pub mod python;
+mod rss;
+mod xml;
 
 use crate::{ConvertError, ConvertOptions, ConvertResult, Format};
 

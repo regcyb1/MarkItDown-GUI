@@ -5,6 +5,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- EPUB (chapters in reading order), ZIP (each supported file inside), Outlook `.msg` (headers, body,
+  attachment names), RSS/Atom feeds, Jupyter notebooks, XML (verbatim, fenced) and source code (fenced,
+  with language) — all in Rust.
+- Whole-page OCR for PDF pages without usable text; optional Tesseract (`--ocr-lang nep`) for
+  non-Latin scripts.
+
+### Fixed
+- Never writes an empty `.md`; explains why a file produced no text.
+
 ## [0.1.0] - 2026-12-18
 
 First public release.

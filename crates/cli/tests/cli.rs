@@ -105,14 +105,7 @@ fn refuses_to_overwrite_markdown_input() {
 fn watch_converts_new_file() {
     use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
-    let bin = assert_cmd::cargo::cargo_bin("docdrop");
-    let mut child = std::process::Command::new(bin)
-        .arg("watch")
-        .arg(dir.path())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(1500)); // let the watcher start
+    let mut child = start_watch(dir.path(), &[]);
     fs::copy(fixture("csv/sample.csv"), dir.path().join("drop.csv")).unwrap();
     let md = dir.path().join("drop.md");
     let start = Instant::now();
@@ -181,15 +174,7 @@ fn blank_result_is_reported_not_written() {
 fn watch_skips_blank_results() {
     use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
-    let bin = assert_cmd::cargo::cargo_bin("docdrop");
-    let mut child = std::process::Command::new(bin)
-        .arg("watch")
-        .arg(dir.path())
-        .args(["--no-ocr", "--backend", "native"])
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(1500)); // let the watcher start
+    let mut child = start_watch(dir.path(), &["--no-ocr", "--backend", "native"]);
     fs::copy(fixture("pdf/scanned.pdf"), dir.path().join("scanned.pdf")).unwrap();
     fs::copy(fixture("csv/sample.csv"), dir.path().join("drop.csv")).unwrap();
     // drop.md appearing means the watcher has handled both files.
@@ -203,4 +188,30 @@ fn watch_skips_blank_results() {
     let _ = child.wait();
     assert!(md.exists());
     assert!(!dir.path().join("scanned.md").exists());
+}
+
+/// Start `docdrop watch DIR ARGS…` and return once it reports it is watching
+/// (a fixed sleep is flaky: a freshly built binary can be slow to launch).
+fn start_watch(dir: &Path, args: &[&str]) -> std::process::Child {
+    use std::io::{BufRead, BufReader};
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("docdrop"))
+        .arg("watch")
+        .arg(dir)
+        .args(args)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stderr = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.starts_with("Watching ") {
+                let _ = tx.send(());
+            } // keep draining so the child never blocks on a full pipe
+        }
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(60))
+        .expect("watcher did not start");
+    std::thread::sleep(std::time::Duration::from_millis(300)); // OS event stream warm-up
+    child
 }

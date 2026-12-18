@@ -38,6 +38,10 @@ pub fn detect_format(bytes: &[u8], ext_hint: Option<&str>) -> Format {
         "json" => return Format::Json,
         "html" | "htm" | "xhtml" => return Format::Html,
         "txt" | "text" | "md" | "markdown" | "log" => return Format::Txt,
+        "ipynb" => return Format::Ipynb,
+        "rss" | "atom" => return Format::Rss,
+        "xml" => return xml_kind(bytes),
+        e if crate::CODE_EXTENSIONS.contains(&e) => return Format::Code,
         "" => {}
         // A known binary/other extension whose magic bytes did not match.
         _ => return Format::Unknown,
@@ -68,18 +72,59 @@ fn detect_zip(bytes: &[u8]) -> Format {
         Format::Pptx
     } else if has("xl/workbook.xml") {
         Format::Xlsx
+    } else if has("META-INF/container.xml") && has("mimetype") {
+        Format::Epub
     } else {
-        Format::Unknown
+        Format::Zip
     }
 }
 
 fn detect_ole(bytes: &[u8], ext: &str) -> Format {
     match ext {
         "xls" => Format::Xls,
+        "msg" => Format::Msg,
         "" if contains_utf16(bytes, "Workbook") || contains_utf16(bytes, "Book") => Format::Xls,
-        // .doc, .ppt, .msg and other OLE files: python backend only.
+        "" if contains_utf16(bytes, "__substg1.0_") => Format::Msg,
+        // .doc, .ppt and other OLE files: python backend only.
         _ => Format::Unknown,
     }
+}
+
+/// RSS/Atom feeds vs other XML, by the document's root element.
+fn xml_kind(bytes: &[u8]) -> Format {
+    use quick_xml::events::Event;
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
+    let mut reader = quick_xml::Reader::from_str(&head);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let root = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                // RDF is a feed (RSS 1.0) only when it declares the RSS 1.0 namespace.
+                let rss1 = || {
+                    e.attributes()
+                        .flatten()
+                        .any(|a| a.value.as_ref() == b"http://purl.org/rss/1.0/")
+                };
+                return match root.as_str() {
+                    "rss" | "feed" => Format::Rss,
+                    "rdf" if rss1() => Format::Rss,
+                    _ => Format::Xml,
+                };
+            }
+            Ok(Event::Eof) | Err(_) => return Format::Xml,
+            Ok(_) => {} // declaration, comments, doctype, whitespace
+        }
+    }
+}
+
+/// A Jupyter notebook: top-level `cells` array and `nbformat` key.
+fn is_notebook(text: &str) -> bool {
+    // Cheap pre-check before parsing the whole document.
+    if !(text.contains("\"cells\"") && text.contains("\"nbformat\"")) {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(text)
+        .is_ok_and(|v| v.get("cells").is_some_and(|c| c.is_array()) && v.get("nbformat").is_some())
 }
 
 fn contains_utf16(bytes: &[u8], needle: &str) -> bool {
@@ -95,6 +140,10 @@ fn sniff_text(bytes: &[u8]) -> Format {
     let head = t.get(..t.len().min(1024)).unwrap_or(t).to_ascii_lowercase();
     if head.starts_with("<!doctype html") || head.contains("<html") {
         Format::Html
+    } else if head.starts_with("<?xml") || head.starts_with("<rss") || head.starts_with("<feed") {
+        xml_kind(bytes)
+    } else if t.starts_with('{') && is_notebook(t) {
+        Format::Ipynb
     } else if t.starts_with('{') || t.starts_with('[') {
         Format::Json
     } else {
@@ -128,6 +177,13 @@ mod tests {
             ("pdf/sample.pdf", "pdf", Format::Pdf),
             ("jpg/sample.jpg", "jpg", Format::Image),
             ("png/sample.png", "png", Format::Image),
+            ("epub/sample.epub", "epub", Format::Epub),
+            ("zip/sample.zip", "zip", Format::Zip),
+            ("rss/sample.rss", "rss", Format::Rss),
+            ("rss/feed.atom", "atom", Format::Rss),
+            ("ipynb/sample.ipynb", "ipynb", Format::Ipynb),
+            ("xml/sample.xml", "xml", Format::Xml),
+            ("py/sample.py", "py", Format::Code),
         ] {
             assert_eq!(detect_format(&fixture(rel), Some(ext)), want, "{rel}");
         }
@@ -189,5 +245,48 @@ mod tests {
             detect_format(&fixture("xls/sample.xls"), Some("doc")),
             Format::Unknown
         );
+    }
+
+    #[test]
+    fn new_formats_by_content_alone() {
+        assert_eq!(
+            detect_format(&fixture("epub/sample.epub"), None),
+            Format::Epub
+        );
+        assert_eq!(
+            detect_format(&fixture("zip/sample.zip"), Some("bin")),
+            Format::Zip
+        );
+        assert_eq!(detect_format(&fixture("rss/feed.atom"), None), Format::Rss);
+        assert_eq!(detect_format(&fixture("xml/sample.xml"), None), Format::Xml);
+        assert_eq!(
+            detect_format(&fixture("ipynb/sample.ipynb"), None),
+            Format::Ipynb
+        );
+        assert_eq!(
+            detect_format(br#"{"cells": 1}"#, None),
+            Format::Json,
+            "needs nbformat too"
+        );
+        let nested = br#"{"report":{"cells":[],"nbformat":4},"message":"KEEP"}"#;
+        assert_eq!(
+            detect_format(nested, None),
+            Format::Json,
+            "keys must be top-level"
+        );
+        let commented =
+            br#"<?xml version="1.0"?><settings><!-- <feed> --><secret>KEEP</secret></settings>"#;
+        assert_eq!(detect_format(commented, None), Format::Xml);
+        let rss = br#"<?xml version="1.0"?><!-- x --><rss version="2.0"/>"#;
+        assert_eq!(detect_format(rss, None), Format::Rss);
+        assert_eq!(
+            detect_format(br#"<rss version="2.0"><channel/></rss>"#, None),
+            Format::Rss
+        );
+        assert_eq!(detect_format(b"<settings/>", Some("xml")), Format::Xml);
+        let rdf = br#"<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:title>KEEP</dc:title></rdf:Description></rdf:RDF>"#;
+        assert_eq!(detect_format(rdf, Some("xml")), Format::Xml, "generic RDF");
+        let rss1 = br#"<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/"><channel><title>T</title></channel></rdf:RDF>"#;
+        assert_eq!(detect_format(rss1, None), Format::Rss, "RSS 1.0");
     }
 }
