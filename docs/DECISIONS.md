@@ -65,7 +65,7 @@ Fork a crate only if we must patch it, and then upstream the patch.
 ---
 
 ## ADR-005 — Auto routing follows parity results (T3.3)
-**Status:** Proposed
+**Status:** Superseded by ADR-007
 
 **Context:** AGENTS.md/SPEC §4: formats move to native only when parity passes (every fixture ≥ 0.90
 similarity to Python MarkItDown + same heading/table/list counts). First run (markitdown 0.1.10, anytomd 1.3.2):
@@ -102,3 +102,27 @@ native parity improves. Promoting a format = edit `native_default()` + record he
 - Output writes go through `docdrop_core::write_output` (never overwrites the source).
 
 **Consequences:** Small, dependency-light app. If the UI grows a lot, revisit a framework.
+
+---
+
+## ADR-007 — Rust first: native PDF and images, Auto = native whenever possible (T7)
+**Status:** Accepted (owner: "I want everything in Rust as possible")
+
+**Context:** ADR-005 sent Office files to Python when MarkItDown was installed. The owner wants Rust
+wherever it can do the job. Probing showed Rust can also beat upstream on PDF: `pdf_oxide` (MIT/Apache,
+pure Rust) gives real headings and bullets where MarkItDown's pdfminer output shows `(cid:127)` bullets
+and splits tables into single cells. Upstream images = exiftool metadata + optional OpenAI caption; no OCR.
+
+**Decision:**
+- Native PDF via `pdf_oxide` (`default-features = false`: no OCR/ML/network deps). Parser panics are caught
+  and turned into errors. Empty text → warning that the PDF may be scanned (OCR not supported yet).
+- Native images (PNG/JPEG/GIF/WebP/BMP/TIFF): `ImageSize` via `imagesize`, EXIF via `kamadak-exif`, same
+  `Key: value` lines as MarkItDown/exiftool (plus `ImageDescription`, which upstream leaves out).
+- Auto: native for every format it reads; python only for `Unknown` formats, or to **rescue** a file when
+  native returns `ConversionFailed` (result carries a warning saying so).
+- Parity test is now a regression guard with per-format floors from measured scores
+  (CSV/HTML/TXT/PNG 1.0, JPG 0.91, XLS(X) ~0.82, JSON 0.67, DOCX 0.61, PPTX 0.55, PDF low because the
+  reference is worse). `Format::native_default()` removed.
+
+**Not done (tasks added):** OCR for scanned PDFs/images (T7.4, e.g. `ocrs`, needs bundled model files);
+LLM image captions (v2, needs network + key); IPTC/XMP title/keywords for images.

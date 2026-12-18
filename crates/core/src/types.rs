@@ -5,7 +5,8 @@ use std::fmt;
 /// Extensions picked up when scanning folders (explicit files are always tried).
 /// `.md` is left out so DocDrop never re-converts its own output.
 pub const FOLDER_EXTENSIONS: &[&str] = &[
-    "docx", "pptx", "xlsx", "xls", "csv", "json", "html", "htm", "txt", "pdf",
+    "docx", "pptx", "xlsx", "xls", "csv", "json", "html", "htm", "txt", "pdf", "jpg", "jpeg",
+    "png", "gif", "webp", "bmp", "tif", "tiff",
 ];
 
 /// True if `path` has one of [`FOLDER_EXTENSIONS`] (case-insensitive).
@@ -41,6 +42,8 @@ pub enum Format {
     Txt,
     /// PDF.
     Pdf,
+    /// Raster image (PNG, JPEG, GIF, WebP, BMP, TIFF): size and EXIF metadata.
+    Image,
     /// Anything else; only the python backend may handle it.
     Unknown,
 }
@@ -62,15 +65,9 @@ impl Format {
             Format::Html => "html",
             Format::Txt => "txt",
             Format::Pdf => "pdf",
+            Format::Image => "png",
             Format::Unknown => "bin",
         }
-    }
-
-    /// True if Auto should use the native backend even when MarkItDown is
-    /// installed. Only formats that pass the parity tests (SPEC §4) are listed;
-    /// change this together with DECISIONS.md.
-    pub fn native_default(self) -> bool {
-        matches!(self, Format::Csv | Format::Html | Format::Txt)
     }
 
     /// True for formats stored as ZIP archives (need zip-bomb checks).
@@ -83,6 +80,7 @@ impl fmt::Display for Format {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Format::Unknown => f.write_str("Unknown"),
+            Format::Image => f.write_str("Image"),
             other => f.write_str(&other.extension().to_ascii_uppercase()),
         }
     }

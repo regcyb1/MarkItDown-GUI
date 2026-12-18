@@ -1,9 +1,10 @@
-//! Pure-Rust backend, a thin wrapper around the `anytomd` crate.
+//! Pure-Rust backend: `anytomd` for Office/text formats, `pdf_oxide` for PDF,
+//! and our own image metadata reader.
 
 use crate::limits::validate;
 use crate::{ConvertError, ConvertOptions, ConvertResult, Converter, Format};
 
-/// Converts Office, CSV, JSON, HTML and text files without Python.
+/// Converts Office, CSV, JSON, HTML, text, PDF and image files without Python.
 ///
 /// ```
 /// use docdrop_core::{Converter, ConvertOptions, Format, NativeBackend};
@@ -19,7 +20,7 @@ impl Converter for NativeBackend {
     }
 
     fn supports(&self, format: Format) -> bool {
-        !matches!(format, Format::Pdf | Format::Unknown)
+        format != Format::Unknown
     }
 
     fn convert(
@@ -33,6 +34,31 @@ impl Converter for NativeBackend {
             return Err(ConvertError::UnsupportedFormat { format, hint: None });
         }
         validate(input, format, opts)?;
+        let (markdown, title, warnings) = match format {
+            Format::Pdf => {
+                let (md, w) = super::pdf::convert(input)?;
+                (md, None, w)
+            }
+            Format::Image => (super::image::convert(input)?, None, Vec::new()),
+            _ => office_and_text(input, format, opts)?,
+        };
+        Ok(ConvertResult {
+            markdown,
+            title,
+            format,
+            backend_used: "native",
+            warnings,
+        })
+    }
+}
+
+/// Everything else goes through `anytomd`.
+fn office_and_text(
+    input: &[u8],
+    format: Format,
+    opts: &ConvertOptions,
+) -> Result<(String, Option<String>, Vec<String>), ConvertError> {
+    {
         let options = anytomd::ConversionOptions {
             max_input_bytes: usize::try_from(opts.max_input_bytes).unwrap_or(usize::MAX),
             max_uncompressed_zip_bytes: usize::try_from(opts.max_unzipped_bytes)
@@ -45,13 +71,11 @@ impl Converter for NativeBackend {
                 message: e.to_string(),
             }
         })?;
-        Ok(ConvertResult {
-            markdown: r.markdown,
-            title: r.title,
-            format,
-            backend_used: "native",
-            warnings: r.warnings.into_iter().map(|w| w.message).collect(),
-        })
+        Ok((
+            r.markdown,
+            r.title,
+            r.warnings.into_iter().map(|w| w.message).collect(),
+        ))
     }
 }
 
@@ -130,8 +154,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pdf() {
-        let r = NativeBackend.convert(b"%PDF-1.4", Format::Pdf, None, &ConvertOptions::default());
+    fn pdf_and_image_are_native() {
+        assert_eq!(
+            convert("pdf/sample.pdf", Format::Pdf).backend_used,
+            "native"
+        );
+        assert!(convert("png/sample.png", Format::Image)
+            .markdown
+            .starts_with("ImageSize:"));
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        let r = NativeBackend.convert(b"??", Format::Unknown, None, &ConvertOptions::default());
         assert!(matches!(r, Err(ConvertError::UnsupportedFormat { .. })));
     }
 }

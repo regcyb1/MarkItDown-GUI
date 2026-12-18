@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["python-docx", "python-pptx", "openpyxl", "xlwt", "reportlab"]
+# dependencies = ["python-docx", "python-pptx", "openpyxl", "xlwt", "reportlab", "pillow"]
 # ///
 """Regenerate synthetic fixtures. Run: uv run scripts/make_fixtures.py
 All content is invented. Never put real people or records here."""
@@ -93,8 +93,45 @@ def pdf():
     c.save()
 
 
+def pdf_rich():
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import (ListFlowable, ListItem, PageBreak, Paragraph,
+                                    SimpleDocTemplate, Table)
+    ss = getSampleStyleSheet()
+    story = [
+        Paragraph("Community Garden Report", ss["Title"]),
+        Paragraph("Summary", ss["Heading1"]),
+        Paragraph("This synthetic report describes a fictional garden. It has enough text that "
+                  "line wrapping occurs naturally across the page width.", ss["Normal"]),
+        Paragraph("Tasks", ss["Heading2"]),
+        ListFlowable([ListItem(Paragraph(t, ss["Normal"])) for t in
+                      ["Water beds", "Fix fence", "Order seeds"]], bulletType="bullet"),
+        Paragraph("Budget", ss["Heading2"]),
+        Table([["Item", "Cost"], ["Soil", "40"], ["Seeds", "15"]]),
+        PageBreak(),
+        Paragraph("Page Two", ss["Heading1"]),
+        Paragraph("Second page text with numbers 12, 3.5 and symbols & < >.", ss["Normal"]),
+    ]
+    SimpleDocTemplate(str(OUT / "pdf" / "report.pdf"), pagesize=A4).build(story)
+
+
+def images():
+    from PIL import Image
+    img = Image.new("RGB", (64, 48), (40, 120, 200))
+    exif = Image.Exif()
+    exif[0x010E] = "A blue test square"         # ImageDescription
+    exif[0x013B] = "DocDrop Fixtures"           # Artist
+    exif.get_ifd(0x8769)[0x9003] = "2024:05:06 07:08:09"  # DateTimeOriginal
+    exif.get_ifd(0x8769)[0x9004] = "2024:05:06 07:08:09"  # CreateDate
+    gps = exif.get_ifd(0x8825)                   # GPS: a made-up point
+    gps[1], gps[2] = "N", (51.0, 30.0, 12.5)
+    gps[3], gps[4] = "W", (0.0, 7.0, 39.0)
+    img.save(OUT / "jpg" / "sample.jpg", exif=exif, quality=90)
+    Image.new("RGBA", (32, 16), (0, 0, 0, 0)).save(OUT / "png" / "sample.png")
+
+
 if __name__ == "__main__":
-    for d in ["docx", "pptx", "xlsx", "xls", "csv", "json", "html", "txt", "pdf"]:
+    for d in ["docx", "pptx", "xlsx", "xls", "csv", "json", "html", "txt", "pdf", "jpg", "png"]:
         (OUT / d).mkdir(parents=True, exist_ok=True)
-    docx(); pptx(); xlsx(); xls(); text_formats(); pdf()
+    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images()
     print("fixtures written to", OUT)

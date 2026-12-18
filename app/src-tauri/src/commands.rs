@@ -178,7 +178,7 @@ mod tests {
     fn expand_paths_walks_folders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
-        for f in ["a.docx", "sub/b.csv", "c.md", "d.png"] {
+        for f in ["a.docx", "sub/b.csv", "c.md", "d.mp3"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         let got = expand(vec![dir.path().display().to_string()]);

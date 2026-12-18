@@ -160,3 +160,27 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 | 2 stale preview paints wrong document | Fixed. `ui/latest.js` guard: each `renderPreview` takes a token; HTML is applied only if still current. Node test `app/tests/latest.test.js` (`npm test`) reproduces render A → Clear → A resolves. |
 | 3 failed watch switch leaves old watcher | Fixed. `replace()` drops the old watcher before creating the new one; failure leaves none, matching the UI's "off". Test `failed_switch_stops_previous_watcher`. |
 | S settings `[hidden]` overridden | Fixed: `[hidden] { display: none !important; }`. |
+
+---
+
+**Task:** T7.1–T7.3 — Rust first (owner request)   **Branch:** task/T7-rust-first   **Round:** 1
+
+## What I changed
+- `converter/pdf.rs`: `pdf_oxide` → Markdown (headings detected), `catch_unwind` around the parser, warning when no text (scanned).
+- `converter/image.rs`: `ImageSize` (`imagesize`) + EXIF (`kamadak-exif`): ImageDescription, Artist, DateTimeOriginal,
+  CreateDate, GPSPosition (exiftool format). `Format::Image`; detection by magic bytes (PNG/JPEG/GIF/WebP/TIFF; BMP needs `.bmp`).
+- `native.rs` dispatches PDF/Image/else-anytomd; supports everything but `Unknown`.
+- Router: Auto = native whenever supported; python for `Unknown`, or rescue on native `ConversionFailed` (adds warning).
+- Parity: per-format floors (ADR-007). New fixtures: `pdf/report.pdf` (headings, list, table, 2 pages), `jpg/sample.jpg`
+  (EXIF + GPS), `png/sample.png`; goldens via MarkItDown 0.1.10 + exiftool.
+- Folder/app extension list includes images. UI banner/README/AGENTS/NOTICE updated.
+
+## Checks
+- [x] root fmt/clippy/test  - [x] app clippy/test (7) + npm test  - [x] `tauri build --debug`
+
+## Decisions
+- ADR-007 (Accepted by owner). ADR-005 superseded.
+
+## Known gaps
+- No Codex review yet: Codex hit its usage limit (resets ~1:05 PM). Review pending.
+- T7.4 OCR, T7.5 more formats, T7.6 PDF tables, T7.7 native resource guard, T7.8 binary size added.

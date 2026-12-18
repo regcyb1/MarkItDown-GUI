@@ -1,14 +1,33 @@
 //! Parity harness (SPEC §4): native output vs Python MarkItDown goldens.
-//! Prints a score table; fails only for formats where `Format::native_default()` is true.
+//! Prints a score table. Since ADR-007 native is the default for every format it
+//! reads, so this is a regression guard: each format has a floor (score, and
+//! whether structure must match) set from measured results. Raise floors as
+//! native output improves; never lower one without a DECISIONS.md note.
 //! Regenerate goldens with `scripts/make_golden.sh`.
 
 use std::path::{Path, PathBuf};
 
-use docdrop_core::{detect_format, ConvertOptions, Converter, Format, NativeBackend};
+use docdrop_core::{detect_format, ConvertOptions, Converter, NativeBackend};
 
-/// Formats with `Format::native_default()` must have every fixture score
-/// >= THRESHOLD and pass structure checks.
+/// SPEC §4 "good parity" level (used by the helper tests).
 const THRESHOLD: f64 = 0.90;
+
+/// (fixture folder, minimum similarity, structure must equal the golden).
+/// Upstream's PDF/image output is the weaker one (`(cid:127)` bullets, split
+/// tables), so low PDF scores are expected; see ADR-007.
+const FLOORS: &[(&str, f64, bool)] = &[
+    ("csv", 1.0, true),
+    ("docx", 0.6, false),
+    ("html", 1.0, true),
+    ("jpg", 0.9, false),
+    ("json", 0.65, true),
+    ("pdf", 0.05, false),
+    ("png", 1.0, true),
+    ("pptx", 0.5, false),
+    ("txt", 1.0, true),
+    ("xls", 0.8, true),
+    ("xlsx", 0.8, true),
+];
 
 /// Markdown-equivalent normalisation: trim, collapse spaces, drop blank lines,
 /// unify list bullets and table separator rows.
@@ -126,11 +145,9 @@ fn collect_cases(root: &Path) -> Result<Vec<Case>, String> {
         }
     }
     cases.sort_by(|a, b| (&a.fmt, &a.stem).cmp(&(&b.fmt, &b.stem)));
-    use Format::*;
-    let all = [Docx, Pptx, Xlsx, Xls, Csv, Json, Html, Txt, Pdf];
-    for f in all.into_iter().filter(|f| f.native_default()) {
-        if !cases.iter().any(|c| c.fmt == f.extension()) {
-            return Err(format!("native-default format {f} has no fixture"));
+    for (fmt, _, _) in FLOORS {
+        if !cases.iter().any(|c| c.fmt == *fmt) {
+            return Err(format!("format {fmt} has a floor but no fixture"));
         }
     }
     Ok(cases)
@@ -160,14 +177,20 @@ fn parity_against_golden() {
         rows.push(format!(
             "{fmt:<5} {stem:<10} {score:>5.3}  {verdict:<8} native={sa:?} golden={sb:?}"
         ));
-        if format.native_default() && (score < THRESHOLD || !ok) {
-            failures.push(format!("{fmt}/{stem}: score {score:.3}, structure ok={ok}"));
+        let Some(&(_, floor, need_structure)) = FLOORS.iter().find(|f| f.0 == fmt.as_str()) else {
+            failures.push(format!("{fmt}: no floor in FLOORS"));
+            continue;
+        };
+        if score < floor || (need_structure && !ok) {
+            failures.push(format!(
+                "{fmt}/{stem}: score {score:.3} (floor {floor}), structure ok={ok}"
+            ));
         }
     }
     eprintln!("\nformat fixture    score  structure\n{}", rows.join("\n"));
     assert!(
         failures.is_empty(),
-        "native-default formats below parity:\n{}",
+        "native output regressed:\n{}",
         failures.join("\n")
     );
 }
@@ -183,11 +206,11 @@ fn missing_golden_is_an_error() {
 }
 
 #[test]
-fn native_default_format_without_fixture_is_an_error() {
+fn floor_format_without_fixture_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("golden")).unwrap();
     let err = collect_cases(dir.path()).err().unwrap();
-    assert!(err.contains("has no fixture"), "{err}");
+    assert!(err.contains("no fixture"), "{err}");
 }
 
 #[test]

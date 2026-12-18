@@ -26,7 +26,21 @@ impl Router {
         let format = detect_format(bytes, ext_hint);
         let backend = self.pick(format, opts.backend)?;
         tracing::debug!(%format, backend = backend.name(), "converting");
-        backend.convert(bytes, format, ext_hint, opts)
+        let result = backend.convert(bytes, format, ext_hint, opts);
+        // Auto rescue: if the Rust converter fails on a file, let MarkItDown try.
+        match result {
+            Err(ConvertError::ConversionFailed {
+                backend: "native",
+                message,
+            }) if opts.backend == BackendChoice::Auto && self.python.is_available() => {
+                let mut r = self.python.convert(bytes, format, ext_hint, opts)?;
+                r.warnings.push(format!(
+                    "The built-in converter failed ({message}); MarkItDown was used instead."
+                ));
+                Ok(r)
+            }
+            other => other,
+        }
     }
 
     fn pick(&self, format: Format, choice: BackendChoice) -> Result<&dyn Converter, ConvertError> {
@@ -40,10 +54,9 @@ impl Router {
                         .into(),
                 ),
             }),
-            BackendChoice::Auto if native_ok && format.native_default() => Ok(&self.native),
-            _ if self.python.is_available() => Ok(&self.python),
-            // No MarkItDown: native output beats no output.
+            // Rust first: Python is only for formats the native backend can't read.
             BackendChoice::Auto if native_ok => Ok(&self.native),
+            _ if self.python.is_available() => Ok(&self.python),
             BackendChoice::Python => Err(ConvertError::BackendUnavailable {
                 backend: "python",
                 hint: INSTALL_HINT.into(),
@@ -69,6 +82,7 @@ mod tests {
 
     const CSV: &[u8] = b"a,b\n1,2\n";
     const PDF: &[u8] = b"%PDF-1.4 fake";
+    const AUDIO: &[u8] = b"ID3audio";
 
     fn router(python_program: &str) -> Router {
         Router {
@@ -100,14 +114,14 @@ mod tests {
     }
 
     #[test]
-    fn auto_pdf_without_python_explains_install() {
+    fn auto_unknown_without_python_explains_install() {
         let e = router("no-such-xyz")
-            .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
+            .convert(AUDIO, Some("mp3"), &opts(BackendChoice::Auto))
             .unwrap_err();
         assert!(matches!(
             e,
             ConvertError::UnsupportedFormat {
-                format: Format::Pdf,
+                format: Format::Unknown,
                 ..
             }
         ));
@@ -118,9 +132,26 @@ mod tests {
     }
 
     #[test]
-    fn native_refuses_pdf() {
+    fn auto_broken_pdf_without_python_reports_native_error() {
         let e = router("no-such-xyz")
-            .convert(PDF, Some("pdf"), &opts(BackendChoice::Native))
+            .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
+            .unwrap_err();
+        assert!(
+            matches!(
+                e,
+                ConvertError::ConversionFailed {
+                    backend: "native",
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn native_refuses_unknown() {
+        let e = router("no-such-xyz")
+            .convert(AUDIO, Some("mp3"), &opts(BackendChoice::Native))
             .unwrap_err();
         assert!(e.to_string().contains("Auto or Python"), "{e}");
     }

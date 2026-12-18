@@ -14,9 +14,9 @@
   </header>
 
   <div id="python-banner" class="banner" role="status" hidden>
-    <strong>PDF and some other formats need Microsoft's MarkItDown.</strong>
-    Word, PowerPoint, Excel, CSV, JSON, HTML and text files work without it.
-    To add PDF support, install Python, then run
+    <strong>Optional: Microsoft's MarkItDown is not installed.</strong>
+    Word, PowerPoint, Excel, PDF, images, CSV, JSON, HTML and text all work without it.
+    Only rarer types (audio, old .doc/.ppt, e-books) need it. To add them, install Python, then run
     <code>pip install 'markitdown[all]'</code> and restart DocDrop.
   </div>
 
@@ -32,7 +32,7 @@
       <legend>Converter</legend>
       <label for="backend">Backend</label>
       <select id="backend">
-        <option value="auto">Auto (recommended)</option>
+        <option value="auto">Auto (built in first, recommended)</option>
         <option value="native">Native (built in, no Python)</option>
         <option value="python">Python (MarkItDown)</option>
       </select>
@@ -49,7 +49,7 @@
     <section class="left" aria-label="Files">
       <div id="drop" class="drop" tabindex="-1">
         <p><strong>Drop files or folders here</strong></p>
-        <p class="hint">DOCX, PPTX, XLSX, XLS, CSV, JSON, HTML, TXT, PDF</p>
+        <p class="hint">PDF, DOCX, PPTX, XLSX, XLS, CSV, JSON, HTML, TXT, images</p>
         <div class="row">
           <button id="add-files">Add files</button>
           <button id="add-folder">Add folder</button>

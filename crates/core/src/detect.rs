@@ -30,6 +30,9 @@ pub fn detect_format(bytes: &[u8], ext_hint: Option<&str>) -> Format {
     if bytes.starts_with(OLE_MAGIC) {
         return detect_ole(bytes, &ext);
     }
+    if is_image(bytes, &ext) {
+        return Format::Image;
+    }
     match ext.as_str() {
         "csv" => return Format::Csv,
         "json" => return Format::Json,
@@ -40,6 +43,18 @@ pub fn detect_format(bytes: &[u8], ext_hint: Option<&str>) -> Format {
         _ => return Format::Unknown,
     }
     sniff_text(bytes)
+}
+
+fn is_image(b: &[u8], ext: &str) -> bool {
+    b.starts_with(b"\x89PNG\r\n\x1a\n")
+        || b.starts_with(&[0xFF, 0xD8, 0xFF])
+        || b.starts_with(b"GIF87a")
+        || b.starts_with(b"GIF89a")
+        || (b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP"))
+        || b.starts_with(b"II*\0")
+        || b.starts_with(b"MM\0*")
+        // "BM" alone is too weak (text can start with it), so require the extension.
+        || (b.starts_with(b"BM") && ext == "bmp")
 }
 
 fn detect_zip(bytes: &[u8]) -> Format {
@@ -111,6 +126,8 @@ mod tests {
             ("html/sample.html", "html", Format::Html),
             ("txt/sample.txt", "txt", Format::Txt),
             ("pdf/sample.pdf", "pdf", Format::Pdf),
+            ("jpg/sample.jpg", "jpg", Format::Image),
+            ("png/sample.png", "png", Format::Image),
         ] {
             assert_eq!(detect_format(&fixture(rel), Some(ext)), want, "{rel}");
         }
@@ -163,6 +180,11 @@ mod tests {
             Format::Unknown
         );
         assert_eq!(detect_format(b"\x89PNG\r\n", Some("png")), Format::Unknown);
+        assert_eq!(detect_format(b"BMW notes", None), Format::Txt);
+        assert_eq!(
+            detect_format(&fixture("png/sample.png"), Some("txt")),
+            Format::Image
+        );
         assert_eq!(
             detect_format(&fixture("xls/sample.xls"), Some("doc")),
             Format::Unknown
