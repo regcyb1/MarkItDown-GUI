@@ -1,0 +1,12 @@
+{
+  "name": "docdrop-app",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

@@ -2,50 +2,63 @@
 
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
-**Task:** T2.1 CLI + T2.2 watch mode + T3.1–T3.3 parity harness
-**Round:** 3 (FINAL)
+**Task:** T4.1–T4.5 desktop app
+**Round:** 2
 **Verdict:** APPROVE
 
 ## Checks run
 
+All Cargo commands used `CARGO_NET_OFFLINE=true`. Read AGENTS.md, SPEC, LOOP, TASKS and HANDOFF (including “T4 — Round 2 replies”); reviewed `git diff main...HEAD` and the round-2 changes.
+
 | Check | Result |
 |---|---|
-| `cargo fmt --all -- --check` | PASS |
-| `cargo clippy --workspace --all-targets -- -D warnings` | PASS; zero warnings |
-| `cargo test --workspace` | Environment-blocked watch validation; seven other CLI integration tests passed. |
-| `cargo test -p docdrop-core -- --nocapture` | PASS: 41 unit tests, six parity tests, seven doc tests; real MarkItDown PDF test passed. |
+| Root `cargo fmt --all -- --check` | PASS |
+| Root `cargo clippy --workspace --all-targets -- -D warnings` | PASS; zero warnings |
+| Root `cargo test --workspace` | Watch validation environment-blocked; seven other CLI tests passed |
+| Root `cargo test --workspace -- --skip watch_converts_new_file` | PASS: seven CLI, 41 core unit, six parity and eight doc tests |
+| App `cargo fmt --all -- --check` | PASS |
+| App `cargo test` | Six tests passed; watcher regression environment-blocked |
+| App `cargo clippy --all-targets -- -D warnings` | PASS; zero warnings |
+| `cd app && npm test` | PASS: one test |
+| `node --check` for both UI scripts | PASS |
+| Original UI scripts with mocked DOM/IPC | PASS: Clear, failed selection and out-of-order successful preview responses |
+| `cd app && npm run tauri build -- --debug` | Unavailable: local Tauri CLI absent (`tauri: command not found`) |
 
-All Cargo commands used `CARGO_NET_OFFLINE=true`. The workspace command exited 101 because `watch_converts_new_file` produced no output file. A separate probe captured the watcher exiting with `could not watch …: Failed to start watching.` The outside-sandbox retry was rejected with `approval request failed`. This environment limitation is not a blocking code finding; watch acceptance remains unverified here. Windows execution was unavailable.
+App Cargo commands initially hit an enclosing-workspace conflict caused by this checkout's nested location. They were rerun against an unchanged `git archive HEAD` copy under `/tmp`, where compilation and Clippy succeeded.
 
-Reviewed `git diff main...HEAD`, including round-3 commit `627a203`, and the requested documentation. Fresh MarkItDown 0.1.10 conversions matched all nine committed goldens byte for byte without changing fixtures.
+Both full test suites exited 101 on watcher validation: the app regression failed while starting its initial valid watcher with “Failed to start watching”; the CLI watcher produced no output file. This matches the previously documented macOS sandbox limitation. The outside-sandbox retry was rejected with `approval request failed`. These are environment-blocked checks, not blocking code findings. Desktop interaction, packaging and Windows execution remain unverified here.
 
 ## Acceptance criteria
 
 | Task | Assessment |
 |---|---|
-| T2.1 | CLI flags, recursion, summary, failure exit code and input-preservation regressions pass. |
-| T2.2 | Recursive notify watcher, debounce and `.md` exclusion implemented; drop-file integration test exists but is environment-blocked here. |
-| T3.1 | Synthetic fixtures cover requested formats/features, including merged cells and speaker notes. |
-| T3.2 | Generator invokes MarkItDown over fixtures; all nine reference outputs reproduced. |
-| T3.3 | Score table and structure gate pass. Native defaults CSV/HTML/TXT score 1.000; missing goldens and missing default-format coverage are rejected. |
+| T4.1 | Tauri scaffold and core command integration implemented; app compiles |
+| T4.2 | File/folder queue and statuses implemented; conversion, traversal, rendering and saves use worker threads |
+| T4.3 | Rendered/raw preview, copy, save and save-all implemented; stale-response probes pass |
+| T4.4 | Persisted output/backend/watch settings implemented; failed replacement now releases the previous watcher by inspection |
+| T4.5 | Availability check and missing-Python banner/install instructions implemented |
 
 ## Previous findings verified
 
-| Finding | Result |
+| Round-1 finding | Result |
 |---|---|
-| Round 2 — blank-separated tables counted as one | FIXED. Similarity still drops blank lines, while structure uses `lines_with_blanks`. The exact reproduction now reports two golden tables versus one native table despite similarity ≥ 0.90. The new regression passes. |
-| Round 1 — output aliases overwrite input | FIXED. Canonical-path checks and temporary-file replacement remain intact; alias, symlink, hard-link and replacement regressions pass. CLI and watch share the writer. |
-| Round 1 — missing goldens silently skipped | FIXED. Source-driven discovery requires matching goldens and native-default coverage; negative regressions pass. |
-| Round 1 — ordered lists / tables ignored | FIXED. Ordered-item and table-block checks pass, including the round-3 boundary regression. |
+| 1 — Synchronous traversal/render/save block the window | FIXED. All three commands are async and delegate to `off_ui`/`spawn_blocking`; worker-thread regression passes |
+| 2 — Pending preview restores the wrong document | FIXED. Every preview update advances the token, including Clear and failed selection; original-handler probes verify stale results are ignored |
+| 3 — Failed watch replacement retains the old watcher | FIXED by inspection. `replace` clears the stored watcher before attempting creation, leaving `None` on failure; executable regression is environment-blocked above |
+| Suggestion — Settings ignore `hidden` | FIXED. Explicit `[hidden] { display: none !important; }` overrides the settings flex rule |
 
 ## Findings
 
 No blocking findings.
 
-## Scope check
+**SUGGESTION — Exercise the real preview handler in the committed UI test.** `app/tests/latest.test.js` tests the guard through a substitute render function; it would still pass if `renderPreview` stopped using the guard. Add mocked-DOM/IPC coverage of the actual handler for Clear and failed selection, as verified during this review.
 
-Changes fit the authorized stacked tasks and review fixes; ADR-005 records routing choices. Four generated Tauri schema files remain incidental additions outside these tasks, a nonblocking scope concern. No executable non-test core `unwrap()`, `expect()` or `panic!` was found. Input/ZIP limits, separate-argument Python invocation, timeout handling and temporary-file cleanup remain intact. Fixtures are synthetic; no new document execution, document-supplied path traversal or runtime networking was introduced. Previously accepted T1.7/T1.8 limitations and deferred output collisions remain separate tasks.
+## Scope and security check
+
+Changes fit T4.1–T4.5 and their review fixes; ADR-006 records the app architecture. Core/CLI changes only share the folder-extension filter. No executable non-test core `unwrap()`, `expect()` or `panic!` was found. Existing input/ZIP limits, separate-argument Python invocation, timeout handling, temporary-file cleanup and protected output writes remain intact.
+
+Document text/errors use text nodes or textarea values; preview raw HTML is escaped. CSP restricts scripts, images and connections; capabilities are limited to the local main window and file/folder picker. No new runtime networking or document execution was introduced. Link-scheme filtering/navigation guarding remains optional hardening. Previously tracked archive, Windows process-tree and output-collision follow-ups remain separate tasks.
 
 ## Summary
 
-The round-2 blocker is fixed and its regression passes. APPROVE with the watch validation limitation above. Only `docs/REVIEW.md` was modified by this review.
+APPROVE: all three round-1 blockers and the visibility suggestion are addressed, with validation limits recorded above. Only `docs/REVIEW.md` was modified by this review.
