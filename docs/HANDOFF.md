@@ -265,3 +265,10 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 | 7 | ANSI MSG decoded as UTF-8 | `001E` strings decoded with PidTagMessageCodepage / PidTagInternetCodepage (`codepage` + `encoding_rs`), Windows-1252 fallback. Test. |
 
 Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on merge (nested worktree confuses cargo). Legacy .doc/.ppt stay on Python (TASKS wording). New deps: `codepage`, `encoding_rs` (both tiny; encoding_rs already in tree via anytomd), `serde_json`.
+
+### T7.5 round 3 (fixes for Codex REVIEW round 2)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | HTML-only MSG body lost (non-UTF-8) | `decode_html`: UTF-8 if valid, else `<meta charset>`, else message code page; conversion errors → warning. Test. |
+| 2 | Feed conversion cubic | Child index (`kids`) built once; all child/link/body lookups use it. Test: 20,000 entries < 10 s (≈ instant). |
+| 3 | Atom `type="text"` parsed as HTML | Atom `content`/`summary`: `text` (default) literal, `html` escaped HTML, `xhtml` markup; RSS bodies stay HTML. Tests for all three. |

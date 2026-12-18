@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 - EPUB (chapters in reading order), ZIP (each supported file inside), Outlook `.msg` (headers, body,
-  attachment names), RSS/Atom feeds, Jupyter notebooks, XML (pretty-printed) and source code (fenced,
+  attachment names), RSS/Atom feeds, Jupyter notebooks, XML (verbatim, fenced) and source code (fenced,
   with language) — all in Rust.
 - Whole-page OCR for PDF pages without usable text; optional Tesseract (`--ocr-lang nep`) for
   non-Latin scripts.

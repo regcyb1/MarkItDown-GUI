@@ -59,7 +59,14 @@ fn convert_capped(
     }
     let content = match (body, html) {
         (Some(b), _) if !b.trim().is_empty() => b,
-        (_, Some(h)) => html_to_markdown(&h, opts).unwrap_or_default(),
+        (_, Some(h)) => {
+            let html = decode_html(&h, m.ansi);
+            html_to_markdown(html.as_bytes(), opts).unwrap_or_else(|e| {
+                m.warnings
+                    .push(format!("Could not read the HTML body: {e}"));
+                String::new()
+            })
+        }
         _ => String::new(),
     };
     md.push_str(&format!("\n## Content\n\n{}\n", content.trim()));
@@ -157,6 +164,26 @@ impl Msg<'_> {
             .filter(|n| !n.trim().is_empty())
             .collect()
     }
+}
+
+/// HTML body bytes as text: UTF-8 if valid, else the `<meta charset>` label,
+/// else the message code page.
+fn decode_html(bytes: &[u8], fallback: &'static encoding_rs::Encoding) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
+    let label = head.split("charset=").nth(1).map(|r| {
+        r.trim_start_matches(['"', '\''])
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .next()
+            .unwrap_or("")
+            .to_string()
+    });
+    let enc = label
+        .and_then(|l| encoding_rs::Encoding::for_label(l.as_bytes()))
+        .unwrap_or(fallback);
+    enc.decode(bytes).0.into_owned()
 }
 
 /// `Date:` line from the transport headers.
@@ -260,5 +287,21 @@ mod tests {
         assert!(!md.contains("END_OF_MESSAGE"));
         assert_eq!(w.len(), 1, "{w:?}");
         assert!(w[0].contains("was cut"), "{w:?}");
+    }
+
+    #[test]
+    fn ansi_html_body_is_decoded() {
+        let mut cf = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        let html = r#"<html><head><meta charset="windows-1252"></head><body><p>KEEP_BODY café</p></body></html>"#;
+        let (bytes, _, _) = encoding_rs::WINDOWS_1252.encode(html);
+        cf.create_stream("/__substg1.0_10130102")
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        cf.flush().unwrap();
+        let data = cf.into_inner().into_inner();
+        let (md, _, w) = convert(&data, &ConvertOptions::default()).unwrap();
+        assert!(md.contains("KEEP_BODY café"), "{md}");
+        assert!(w.is_empty(), "{w:?}");
     }
 }

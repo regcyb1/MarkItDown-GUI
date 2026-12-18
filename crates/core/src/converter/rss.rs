@@ -12,9 +12,18 @@ pub(crate) fn convert(
     let text = String::from_utf8_lossy(data);
     let xml: &str = &text;
     let el = elements(xml).map_err(|e| ConvertError::InvalidDocument(format!("feed: {e}")))?;
+    // Children of each element, built once so every lookup below is linear.
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); el.len()];
+    for (i, e) in el.iter().enumerate() {
+        if let Some(p) = e.parent {
+            kids[p].push(i);
+        }
+    }
     let child = |parent: usize, name: &str| {
-        el.iter()
-            .find(|e| e.parent == Some(parent) && e.name == name)
+        kids[parent]
+            .iter()
+            .map(|&i| &el[i])
+            .find(|e| e.name == name)
     };
     let child_text = |parent: usize, names: &[&str]| {
         names
@@ -43,7 +52,7 @@ pub(crate) fn convert(
         let t = child_text(i, &["title"]).unwrap_or_else(|| "(untitled)".into());
         md.push_str(&format!("## {t}\n\n"));
         let date = child_text(i, &["pubdate", "published", "updated", "date"]);
-        let link = link(&el, i);
+        let link = link(&el, &kids[i]);
         let meta: Vec<String> = [
             date.map(|d| format!("*{d}*")),
             link.map(|l| format!("<{l}>")),
@@ -54,22 +63,35 @@ pub(crate) fn convert(
         if !meta.is_empty() {
             md.push_str(&format!("{}\n\n", meta.join(" · ")));
         }
-        if let Some(body) = body(&el, xml, i, opts) {
+        if let Some(body) = body(&el, &kids, xml, i, opts) {
             md.push_str(&format!("{body}\n\n"));
         }
     }
     Ok((md, title))
 }
 
-/// Item body as Markdown: escaped HTML/CDATA text, or Atom `type="xhtml"` markup.
-fn body(el: &[Elem], xml: &str, item: usize, opts: &ConvertOptions) -> Option<String> {
+/// Item body as Markdown. RSS bodies are (escaped) HTML; Atom `content` /
+/// `summary` follow their `type`: `text` (the default) is literal, `html` is
+/// escaped HTML, `xhtml` is inline markup.
+fn body(
+    el: &[Elem],
+    kids: &[Vec<usize>],
+    xml: &str,
+    item: usize,
+    opts: &ConvertOptions,
+) -> Option<String> {
+    let atom = el[item].name == "entry";
     for name in ["encoded", "content", "description", "summary"] {
-        let Some(e) = el.iter().find(|e| e.parent == Some(item) && e.name == name) else {
+        let Some(&i) = kids[item].iter().find(|&&c| el[c].name == name) else {
             continue;
         };
-        let has_children = el.iter().any(|c| c.parent == Some(el_index(el, e)));
-        let md = if e.attr("type") == Some("xhtml") || (e.text.trim().is_empty() && has_children) {
+        let e = &el[i];
+        let kind = e.attr("type").unwrap_or(if atom { "text" } else { "html" });
+        let markup = kind == "xhtml" || (e.text.trim().is_empty() && !kids[i].is_empty());
+        let md = if markup {
             html_to_markdown(e.inner(xml).as_bytes(), opts).unwrap_or_default()
+        } else if atom && (kind == "text" || kind.starts_with("text/plain")) {
+            e.text.trim().to_string()
         } else {
             rich(e.text.trim(), opts)
         };
@@ -81,17 +103,9 @@ fn body(el: &[Elem], xml: &str, item: usize, opts: &ConvertOptions) -> Option<St
     None
 }
 
-fn el_index(el: &[Elem], e: &Elem) -> usize {
-    el.iter()
-        .position(|x| std::ptr::eq(x, e))
-        .unwrap_or(usize::MAX)
-}
-
 /// RSS `<link>text</link>` or Atom `<link href=… rel="alternate"?>`.
-fn link(el: &[Elem], item: usize) -> Option<String> {
-    let links = el
-        .iter()
-        .filter(|e| e.parent == Some(item) && e.name == "link");
+fn link(el: &[Elem], kids: &[usize]) -> Option<String> {
+    let links = kids.iter().map(|&i| &el[i]).filter(|e| e.name == "link");
     let mut first = None;
     for l in links {
         let v = l
@@ -127,5 +141,34 @@ mod tests {
 <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>KEEP_THIS_BODY <b>bold</b></p></div></content></entry></feed>"#;
         let (md, _) = convert(feed, &ConvertOptions::default()).unwrap();
         assert!(md.contains("KEEP_THIS_BODY **bold**"), "{md}");
+    }
+
+    #[test]
+    fn atom_text_types() {
+        let entry =
+            |c: &str| format!(r#"<feed><title>F</title><entry><title>E</title>{c}</entry></feed>"#);
+        let md = |c: &str| {
+            convert(entry(c).as_bytes(), &ConvertOptions::default())
+                .unwrap()
+                .0
+        };
+        let plain = md(r#"<content type="text">Use &lt;placeholder&gt; here.</content>"#);
+        assert!(plain.contains("Use <placeholder> here."), "{plain}");
+        let default = md("<summary>Use &lt;x&gt; too.</summary>");
+        assert!(default.contains("Use <x> too."), "{default}");
+        let html =
+            md(r#"<content type="html">&lt;p&gt;Hi &lt;b&gt;there&lt;/b&gt;&lt;/p&gt;</content>"#);
+        assert!(html.contains("Hi **there**"), "{html}");
+    }
+
+    #[test]
+    fn big_feed_is_linear() {
+        let entries =
+            r#"<entry><title>E</title><content type="text">KEEP</content></entry>"#.repeat(20_000);
+        let feed = format!("<feed><title>F</title>{entries}</feed>");
+        let t = std::time::Instant::now();
+        let (md, _) = convert(feed.as_bytes(), &ConvertOptions::default()).unwrap();
+        assert_eq!(md.matches("KEEP").count(), 20_000);
+        assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
     }
 }
