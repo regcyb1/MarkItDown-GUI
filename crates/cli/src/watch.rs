@@ -47,7 +47,7 @@ pub fn run(dir: &Path, output: Option<&Path>, opts: ConvertOptions) -> Result<()
             };
             let result = convert_file(src, &opts)
                 .map_err(anyhow::Error::from)
-                .and_then(|r| write_markdown(&job, output, &r.markdown));
+                .and_then(|r| write_markdown(&job, output, &r));
             match result {
                 Ok(dest) => eprintln!("ok    {} -> {}", src.display(), dest.display()),
                 Err(e) => eprintln!("FAIL  {}: {e:#}", src.display()),

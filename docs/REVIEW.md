@@ -2,47 +2,56 @@
 
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
-**Task:** T7.1–T7.4 + T7.9 (Rust first: native PDF/images, Auto = native, OCR, tray icon)
-**Round:** 2
-**Verdict:** APPROVE
+**Task:** T7.11 Blank output
+**Round:** 1
+**Verdict:** CHANGES REQUESTED
 
 ## Checks run
 
-Re-reviewed the fix commit only (`git show 7768b8f`), against HANDOFF "Round 2" and the round-1 findings. OCR models are present, so the OCR tests ran.
+Reviewed `git show HEAD` (8e92521) on `task/T7.11-empty-output`.
 
 | Check | Result |
 |---|---|
 | Root `cargo fmt --all -- --check` | PASS |
 | Root `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
-| Root `cargo test --workspace` | PASS: 9 CLI, 56 core unit (+1 `describer_caches_and_caps_images`), 6 parity, 8 doc tests |
-| App `cargo clippy --all-targets -- -D warnings` | PASS (macOS host) |
-| App `cargo test` | PASS: 7 tests |
+| Root `cargo test --workspace` | PASS: 10 CLI, 57 core unit, 6 parity, 8 doc tests |
+| App `cargo clippy --all-targets -- -D warnings` / `cargo test` | PASS / 7 tests |
 | `cd app && npm test` | PASS: 1 test |
-| Repro: DOCX with one picture placed 200 times (54 KB) | 39 s wall / 177 s CPU → **0.63 s wall / 0.95 s CPU**, all 200 alt texts still filled in |
-| Manual: corrupt model files, DOCX | Warning now reads `Could not start OCR: incompatible model: model has no inputs` (the real reason) |
-| Manual: truncated 36 MP PNG placed 200 times (41 KB DOCX) | 2.0 s, one deduplicated warning (see suggestion below) |
-| Windows/Linux app build | Not run here (only the macOS target is installed). The app CI job is on `task/T5-release`, per the coordinator |
+| Manual: `docdrop watch in -o out --no-ocr --backend native`, then drop `fixtures/pdf/scanned.pdf` into `in` | **Wrote a 0-byte `out/scanned.md`** and logged `ok` (finding 1) |
 
-## Previous findings verified
+## Acceptance criteria
 
-| Round-1 finding | Result |
+| Part | Assessment |
 |---|---|
-| 1 BLOCKING: `RunEvent::Reopen` breaks Win/Linux build | FIXED. `#[cfg(target_os = "macos")]` now gates the `if let` (`main.rs:39-42`). The closure params are `_app`/`_event`, so there are no unused-variable warnings on other platforms. Confirmed by reading the code; not compiled for Windows here |
-| 2 BLOCKING: Office OCR unbounded per placement | FIXED. `OcrDescriber::text_for` caches by `(len, hash)` of the image bytes and refuses new images once 300 distinct ones are cached (`OVER_BUDGET` → one warning). `MAX_OCR_IMAGES` is shared with the PDF path. The repro dropped from 177 CPU-s to under 1 s |
-| 3 SUGGESTION: Linux models path | FIXED. The app passes `resource_dir()/models` as `ocr_models`. It is only the first search candidate, so dev runs still fall back to the other paths |
-| 4 SUGGESTION: Windows tray double action | FIXED. `show_menu_on_left_click(cfg!(target_os = "macos"))` |
-| 5 SUGGESTION: corrupt models reported as "missing" | FIXED. The describer keeps the engine error, and `office_warnings` shows the text after the `NO_MODELS` marker (verified manually) |
+| Core warns, with an Auto hint when forced MarkItDown finds nothing | Met. Wording is wrong in one case (finding 2) |
+| CLI reports a failure | Met for `docdrop <files>`. **Not met for `docdrop watch`** (finding 1) |
+| App shows the reason, no empty save | Met. `convertItem` throws before `saveItem`, so watch-mode `autoSave` items are skipped too. Failed items keep Save/Copy disabled (`renderPreview` only uses `done` items), and Save all only counts `done` |
+
+Other paths checked:
+- **Rescue path:** still correct. `let mut r = self.python.convert(...)?` keeps the python error on failure and adds the "built-in converter failed" warning on success.
+- **`other => other?`:** returns native or python errors unchanged before the blank check, so errors are never turned into blank successes.
 
 ## Findings
 
-No blocking findings.
+**1. BLOCKING — `docdrop watch` still writes empty `.md` files.** `crates/cli/src/watch.rs:48-50`
+- Problem: the watch loop calls `convert_file(...).and_then(|r| write_markdown(&job, output, &r.markdown))` directly. The new blank check is only in `convert_one` (`main.rs:141`), so watch skips it.
+- Failure: reproduced. Dropping a scanned PDF into a watched folder (OCR off) creates a 0-byte `scanned.md` and logs `ok …`. With `--backend python` and the user's broken-font PDFs, it gives the same 1-byte/empty files T7.11 is meant to stop.
+- Fix: put the check where both paths share it. Either have `write_markdown` refuse blank markdown (`main.rs:163`), or add a helper `fn non_blank(r: ConvertResult) -> Result<ConvertResult>` called from both `convert_one` and `watch.rs`. Add a test: unit-test the shared helper, or add a watch test like the existing `watch_converts_new_file`.
 
-**SUGGESTION: Cache failed decodes too, and count them against the budget.** `crates/core/src/ocr.rs` `text_for`. `decode(bytes)?` / `read_text(...)?` return early without writing to `done`. A picture that fails to decode is therefore decoded again at every placement and never uses up the budget. Measured: a 36 MP PNG with its deflate stream cut short, placed 200 times, costs about 10 ms per placement (2 s total). That would be about 100 s for 10,000 placements in a file of roughly 100 KB. This is roughly 100× cheaper than the round-1 problem and fits under T7.7 (native resource guard), so it is non-blocking. Fix: cache failures too (e.g. `HashMap<key, Result<Option<String>, String>>`) so each distinct image is decoded at most once.
+**2. SUGGESTION — The "Use Auto" hint appears when the user already chose Auto.** `crates/core/src/router.rs:50`
+- Problem: the condition is `r.backend_used == "python" && self.native.supports(format)`. Under Auto, if native fails (`ConversionFailed`) and the MarkItDown rescue returns blank, `backend_used` is `"python"` and native supports the format.
+- Failure: an Auto user gets "The built-in converter failed (…); MarkItDown was used instead." followed by "MarkItDown found no text. Use the Auto (built-in) converter…", which tells them to switch to the setting they are already on.
+- Fix: test the user's choice, not the backend that ran: `opts.backend == BackendChoice::Python && self.native.supports(format)`. Add a router test for Auto, failing native, and blank fake python.
+
+**3. SUGGESTION — `--stdout` with blank output is a silent success.** `crates/cli/src/main.rs:132-138`
+- Problem: in stdout mode, blank output prints a lone newline, logs `ok`, exits 0, and never shows the warnings (stdout mode drops warnings entirely).
+- Failure: `docdrop scanned.pdf --stdout --no-ocr | llm …` sends an empty prompt with no explanation.
+- Fix: in stdout mode, `eprintln!` the warnings, or apply the same blank → failure rule before printing. Either is fine; the task text only covers writing files, so this is non-blocking.
 
 ## Scope and security check
 
-The fix commit touches only the five findings, plus moving `MAX_OCR_IMAGES` into `ocr.rs`. No new non-test `unwrap`/`expect`/`panic!`/`println!` in core. A poisoned mutex becomes an error, not a panic. The check-then-insert on the cache lock is not atomic, but anytomd calls the describer one at a time (sync path), so the budget holds. The cache uses a fixed-key `DefaultHasher`. A deliberate collision could only swap alt text between pictures in the same document. No new network or file-path behaviour.
+The change is limited to router, CLI and app UI, plus tests and a new task, T7.12, added to TASKS. No new `unwrap`/`panic`/`println` in core. `NO_TEXT_PYTHON` is a new public const with a doc comment.
 
 ## Summary
 
-APPROVE. Both round-1 blockers and all three suggestions are fixed and verified, and every check passes. One non-blocking suggestion: cache decode failures too. Only `docs/REVIEW.md` was modified by this review.
+CHANGES REQUESTED. The CLI `watch` subcommand still writes empty `.md` files (reproduced), so "never write an empty .md" is not met. Two suggestions: the Auto hint shows when the user already chose Auto, and blank `--stdout` output fails silently. Only `docs/REVIEW.md` was modified by this review.

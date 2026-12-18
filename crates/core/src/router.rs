@@ -47,7 +47,7 @@ impl Router {
         };
         if r.markdown.trim().is_empty() {
             // Say why the output is blank, and how to do better when there's a way.
-            if r.backend_used == "python" && self.native.supports(format) {
+            if opts.backend == BackendChoice::Python && self.native.supports(format) {
                 r.warnings.push(NO_TEXT_PYTHON.into());
             } else if r.warnings.is_empty() {
                 r.warnings.push("No text found in this file.".into());
@@ -216,6 +216,16 @@ mod tests {
             .convert(CSV, Some("csv"), &opts(BackendChoice::Python))
             .unwrap();
         assert_eq!(out.warnings, [NO_TEXT_PYTHON]);
+        // Under Auto (rescue of a broken PDF) the hint would be wrong: no "use Auto".
+        let out = router(p.to_str().unwrap())
+            .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
+            .unwrap();
+        assert_eq!(out.backend_used, "python");
+        assert!(
+            !out.warnings.iter().any(|w| w == NO_TEXT_PYTHON),
+            "{:?}",
+            out.warnings
+        );
     }
 
     #[cfg(unix)]

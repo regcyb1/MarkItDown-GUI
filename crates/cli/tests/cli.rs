@@ -176,3 +176,31 @@ fn blank_result_is_reported_not_written() {
     assert!(err.contains("no text found, nothing written"), "{err}");
     assert!(!dir.path().join("scanned.md").exists());
 }
+
+#[test]
+fn watch_skips_blank_results() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let bin = assert_cmd::cargo::cargo_bin("docdrop");
+    let mut child = std::process::Command::new(bin)
+        .arg("watch")
+        .arg(dir.path())
+        .args(["--no-ocr", "--backend", "native"])
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500)); // let the watcher start
+    fs::copy(fixture("pdf/scanned.pdf"), dir.path().join("scanned.pdf")).unwrap();
+    fs::copy(fixture("csv/sample.csv"), dir.path().join("drop.csv")).unwrap();
+    // drop.md appearing means the watcher has handled both files.
+    let md = dir.path().join("drop.md");
+    let start = Instant::now();
+    while !md.exists() && start.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(md.exists());
+    assert!(!dir.path().join("scanned.md").exists());
+}

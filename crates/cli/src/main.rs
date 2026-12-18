@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use docdrop_core::{
-    convert_file, has_folder_extension, write_output, BackendChoice, ConvertOptions,
+    convert_file, has_folder_extension, write_output, BackendChoice, ConvertOptions, ConvertResult,
 };
 
 /// Convert documents (DOCX, PPTX, XLSX, PDF, …) to Markdown.
@@ -134,13 +134,12 @@ fn convert_one(job: &Job, cli: &Cli, opts: &ConvertOptions) -> Result<String> {
         if !r.markdown.ends_with('\n') {
             println!();
         }
+        for w in &r.warnings {
+            eprintln!("      warning: {w}");
+        }
         return Ok(format!("{} ({tag})", job.src.display()));
     }
-    if r.markdown.trim().is_empty() {
-        // An empty .md file looks like success; report it instead.
-        bail!("no text found, nothing written ({})", r.warnings.join(" "));
-    }
-    let dest = write_markdown(job, cli.output.as_deref(), &r.markdown)?;
+    let dest = write_markdown(job, cli.output.as_deref(), &r)?;
     for w in &r.warnings {
         eprintln!("      warning: {w}");
     }
@@ -160,7 +159,13 @@ fn options(backend: Backend, no_ocr: bool) -> ConvertOptions {
 }
 
 /// Write Markdown next to the source, or under `output` at `job.rel_out`.
-fn write_markdown(job: &Job, output: Option<&Path>, markdown: &str) -> Result<PathBuf> {
+/// Write the Markdown for `job`; blank results are an error, not an empty file.
+fn write_markdown(job: &Job, output: Option<&Path>, r: &ConvertResult) -> Result<PathBuf> {
+    if r.markdown.trim().is_empty() {
+        // An empty .md file looks like success; report it instead.
+        bail!("no text found, nothing written ({})", r.warnings.join(" "));
+    }
+    let markdown = &r.markdown;
     let dest = match output {
         Some(dir) => dir.join(&job.rel_out),
         None => job.src.with_extension("md"),
