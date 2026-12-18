@@ -1,16 +1,26 @@
 //! `docdrop` command-line tool.
 
+mod watch;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use docdrop_core::{convert_file, BackendChoice, ConvertOptions};
 
 /// Convert documents (DOCX, PPTX, XLSX, PDF, …) to Markdown.
 #[derive(Parser, Debug)]
-#[command(name = "docdrop", version, about)]
+#[command(
+    name = "docdrop",
+    version,
+    about,
+    args_conflicts_with_subcommands = true,
+    subcommand_negates_reqs = true
+)]
 struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Files or folders to convert (folders are searched recursively).
     #[arg(required = true)]
     inputs: Vec<PathBuf>,
@@ -23,6 +33,21 @@ struct Cli {
     /// Print Markdown to standard output instead of writing files.
     #[arg(long, conflicts_with = "output")]
     stdout: bool,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Watch a folder and convert new or changed files automatically.
+    Watch {
+        /// Folder to watch (recursively).
+        dir: PathBuf,
+        /// Write .md files into this folder instead of next to each original.
+        #[arg(short, long, value_name = "DIR")]
+        output: Option<PathBuf>,
+        /// Which converter to use.
+        #[arg(long, value_enum, default_value_t = Backend::Auto)]
+        backend: Backend,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -55,7 +80,16 @@ struct Job {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Some(Command::Watch {
+            dir,
+            output,
+            backend,
+        }) => watch::run(&dir, output.as_deref(), options(backend)).map(|()| true),
+        None => run(cli),
+    };
+    match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
@@ -102,7 +136,27 @@ fn convert_one(job: &Job, cli: &Cli, opts: &ConvertOptions) -> Result<String> {
         }
         return Ok(format!("{} ({tag})", job.src.display()));
     }
-    let dest = match &cli.output {
+    let dest = write_markdown(job, cli.output.as_deref(), &r.markdown)?;
+    for w in &r.warnings {
+        eprintln!("      warning: {w}");
+    }
+    Ok(format!(
+        "{} -> {} ({tag})",
+        job.src.display(),
+        dest.display()
+    ))
+}
+
+fn options(backend: Backend) -> ConvertOptions {
+    ConvertOptions {
+        backend: backend.into(),
+        ..Default::default()
+    }
+}
+
+/// Write Markdown next to the source, or under `output` at `job.rel_out`.
+fn write_markdown(job: &Job, output: Option<&Path>, markdown: &str) -> Result<PathBuf> {
+    let dest = match output {
         Some(dir) => dir.join(&job.rel_out),
         None => job.src.with_extension("md"),
     };
@@ -113,16 +167,9 @@ fn convert_one(job: &Job, cli: &Cli, opts: &ConvertOptions) -> Result<String> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("could not create {}", parent.display()))?;
     }
-    std::fs::write(&dest, &r.markdown)
+    std::fs::write(&dest, markdown)
         .with_context(|| format!("could not write {}", dest.display()))?;
-    for w in &r.warnings {
-        eprintln!("      warning: {w}");
-    }
-    Ok(format!(
-        "{} -> {} ({tag})",
-        job.src.display(),
-        dest.display()
-    ))
+    Ok(dest)
 }
 
 fn collect(inputs: &[PathBuf]) -> Result<Vec<Job>> {

@@ -100,3 +100,29 @@ fn refuses_to_overwrite_markdown_input() {
     docdrop().arg(&src).assert().code(1);
     assert_eq!(fs::read_to_string(&src).unwrap(), "# keep me");
 }
+
+#[test]
+fn watch_converts_new_file() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let bin = assert_cmd::cargo::cargo_bin("docdrop");
+    let mut child = std::process::Command::new(bin)
+        .arg("watch")
+        .arg(dir.path())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500)); // let the watcher start
+    fs::copy(fixture("csv/sample.csv"), dir.path().join("drop.csv")).unwrap();
+    let md = dir.path().join("drop.md");
+    let start = Instant::now();
+    while !md.exists() && start.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(300)); // let the write finish
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(fs::read_to_string(&md).unwrap().contains("| Apple |"));
+    // Our own output must not be re-converted into drop.md.md or similar.
+    assert!(!dir.path().join("drop.md.md").exists());
+}

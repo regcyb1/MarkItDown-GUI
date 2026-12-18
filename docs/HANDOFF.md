@@ -64,3 +64,21 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 ## Decisions / assumptions
 - New deps: `clap`, `anyhow`, `walkdir` (cli only). `--stdout` conflicts with `-o`.
 - Two inputs with the same stem (a.docx + a.pdf) write the same `a.md`; last wins. Logged as follow-up T2.3.
+
+---
+
+**Task:** T2.2 — Watch mode   **Branch:** task/T2.2-watch (stacked on task/T2.1-cli)   **Round:** 1
+
+## What I changed
+- `docdrop watch <dir> [-o DIR] [--backend ...]` subcommand (`crates/cli/src/watch.rs`), `notify-debouncer-mini` 0.8
+  (500 ms debounce, recursive). Converts new/changed files with folder extensions; `.md` never picked up, so own outputs are ignored.
+  Existing files at start are not converted (only new/changed). Errors per file are printed, watcher keeps running.
+- Shared `write_markdown` helper extracted in `main.rs` (used by convert + watch).
+- Test `watch_converts_new_file`: spawns watcher, drops CSV, waits for `.md` (≤15 s), checks no `.md.md`.
+
+## Checks
+- [x] fmt  - [x] clippy -D warnings  - [x] test (49 total)
+
+## Decisions / assumptions
+- New dep: `notify-debouncer-mini` (cli only; re-exports `notify`).
+- A file literally named `watch` must be passed as `./watch` (clap subcommand wins).
