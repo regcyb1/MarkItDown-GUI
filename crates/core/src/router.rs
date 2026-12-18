@@ -40,8 +40,10 @@ impl Router {
                         .into(),
                 ),
             }),
-            BackendChoice::Auto if native_ok => Ok(&self.native),
+            BackendChoice::Auto if native_ok && format.native_default() => Ok(&self.native),
             _ if self.python.is_available() => Ok(&self.python),
+            // No MarkItDown: native output beats no output.
+            BackendChoice::Auto if native_ok => Ok(&self.native),
             BackendChoice::Python => Err(ConvertError::BackendUnavailable {
                 backend: "python",
                 hint: INSTALL_HINT.into(),
@@ -82,9 +84,18 @@ mod tests {
         }
     }
 
+    const HTML: &[u8] = b"<h1>Hi</h1>";
+
     #[test]
-    fn auto_prefers_native() {
-        let r = router("no-such-xyz").convert(CSV, Some("csv"), &opts(BackendChoice::Auto));
+    fn auto_uses_native_without_python() {
+        let r = router("no-such-xyz").convert(HTML, Some("html"), &opts(BackendChoice::Auto));
+        assert_eq!(r.unwrap().backend_used, "native");
+        let xlsx = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../fixtures/xlsx/sample.xlsx"),
+        )
+        .unwrap();
+        let r = router("no-such-xyz").convert(&xlsx, Some("xlsx"), &opts(BackendChoice::Auto));
         assert_eq!(r.unwrap().backend_used, "native");
     }
 

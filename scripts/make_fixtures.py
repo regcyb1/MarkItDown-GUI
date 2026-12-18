@@ -55,6 +55,11 @@ def xlsx():
     ws.title = "Inventory"
     for row in ROWS:
         ws.append(row)
+    ws2 = wb.create_sheet("Schedule")
+    ws2.append(["Week 1", None, "Week 2"])
+    ws2.merge_cells("A1:B1")  # merged header cell
+    ws2.append(["Mon", "Tue", "Mon"])
+    ws2.append(["Dig", "Plant", "Water"])
     wb.save(OUT / "xlsx" / "sample.xlsx")
 
 

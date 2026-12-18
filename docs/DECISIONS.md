@@ -61,3 +61,26 @@ Fork a crate only if we must patch it, and then upstream the patch.
   Revisit if binary size matters (T5.1 target < 20 MB).
 
 **Consequences:** Slight deviation from SPEC signature; behaviour is otherwise as specified.
+
+---
+
+## ADR-005 — Auto routing follows parity results (T3.3)
+**Status:** Proposed
+
+**Context:** AGENTS.md/SPEC §4: formats move to native only when parity passes (every fixture ≥ 0.90
+similarity to Python MarkItDown + same heading/table/list counts). First run (markitdown 0.1.10, anytomd 1.3.2):
+
+| Format | Score | Structure | Main gap |
+|---|---|---|---|
+| CSV, HTML, TXT | 1.000 | ok | — |
+| XLS / XLSX | 0.83 / 0.82 | ok | floats `3` vs `3.0`, `Unnamed: 1` header for merged cell |
+| JSON | 0.67 | ok | native wraps in ```json fence and sorts keys |
+| DOCX | 0.61 | mismatch | native drops bullets from `List Bullet` style paragraphs |
+| PPTX | 0.55 | mismatch | different slide header / notes layout |
+
+**Decision:** `Format::native_default()` = CSV, HTML, TXT. Auto: native for those; otherwise python if
+installed; otherwise native if it supports the format (offline users still get output). `--backend native`
+forces native for everything. The parity test enforces the threshold for exactly the `native_default()` set.
+
+**Consequences:** With MarkItDown installed, Office files go through Python (slower, ~1 s startup) until
+native parity improves. Promoting a format = edit `native_default()` + record here.

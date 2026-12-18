@@ -55,9 +55,12 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 3 — Parity harness
 
-- [ ] **T3.1 Fixtures** — small synthetic DOCX/PPTX/XLSX/CSV/HTML/PDF samples (headings, lists, tables, links, merged cells, speaker notes). No real data.
-- [ ] **T3.2 Golden generator** — `scripts/make_golden.sh` runs Python MarkItDown over fixtures → `fixtures/golden/*.md`.
-- [ ] **T3.3 Parity tests** — similarity score + structure checks per SPEC §4; prints a table of scores; fails below threshold only for formats marked "native default".
+- [r] **T3.1 Fixtures** — small synthetic DOCX/PPTX/XLSX/CSV/HTML/PDF samples (headings, lists, tables, links, merged cells, speaker notes). No real data.
+- [r] **T3.2 Golden generator** — `scripts/make_golden.sh` runs Python MarkItDown over fixtures → `fixtures/golden/*.md`.
+- [r] **T3.3 Parity tests** — similarity score + structure checks per SPEC §4; prints a table of scores; fails below threshold only for formats marked "native default".
+
+- [ ] **T3.4 DOCX list parity** — native drops bullets for `List Bullet` style paragraphs (style-level numbering). Fix upstream in `anytomd` or post-process; goal DOCX ≥ 0.90.
+- [ ] **T3.5 JSON parity** — native wraps JSON in a code fence and sorts keys; decide which output we want, then align.
 
 ## Phase 4 — Desktop app (Tauri 2)
 

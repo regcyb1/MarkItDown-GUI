@@ -82,3 +82,27 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 ## Decisions / assumptions
 - New dep: `notify-debouncer-mini` (cli only; re-exports `notify`).
 - A file literally named `watch` must be passed as `./watch` (clap subcommand wins).
+
+---
+
+**Task:** T3.1–T3.3 — Parity harness   **Branch:** task/T3-parity (stacked on task/T2.2-watch)   **Round:** 1
+
+## What I changed
+- T3.1 `scripts/make_fixtures.py` gains an XLSX sheet with a merged header cell (fixtures already cover headings,
+  lists, tables, links, speaker notes; all synthetic). Other binaries left untouched (regen only changes timestamps).
+- T3.2 `scripts/make_golden.sh` → `fixtures/golden/<format>/<name>.md` via `markitdown` (0.1.10).
+- T3.3 `crates/core/tests/parity.rs`: normalised line LCS ratio (difflib-style) + heading/table-row/list counts;
+  prints a table; fails only for `Format::native_default()` formats below 0.90 or with structure mismatch.
+- Router: Auto now uses native only for `native_default()` formats (CSV/HTML/TXT), else python if available,
+  else native. See ADR-005 (score table). Router + lib tests updated.
+
+## Checks
+- [x] fmt  - [x] clippy -D warnings  - [x] test
+
+## Decisions / assumptions
+- Normalisation also unifies `*`/`-` bullets and table separator rows (Markdown-equivalent syntax).
+- This changes T1.6 Auto behaviour (was: native whenever supported). Justified by AGENTS.md "formats move
+  to native only when parity tests pass".
+
+## Known gaps
+- T3.4 (DOCX bullets) and T3.5 (JSON fence/key order) added.
