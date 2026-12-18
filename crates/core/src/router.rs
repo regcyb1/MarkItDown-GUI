@@ -1,0 +1,183 @@
+//! Picks a backend for each conversion and applies the input limits.
+
+use crate::converter::python::INSTALL_HINT;
+use crate::{
+    detect_format, BackendChoice, ConvertError, ConvertOptions, ConvertResult, Converter, Format,
+    NativeBackend, PythonBackend,
+};
+
+/// Holds the two backends. [`crate::convert_bytes`] uses the default one.
+#[derive(Debug, Clone, Default)]
+pub struct Router {
+    /// Pure-Rust backend.
+    pub native: NativeBackend,
+    /// MarkItDown CLI backend.
+    pub python: PythonBackend,
+}
+
+impl Router {
+    /// Detect, pick a backend and convert (backends enforce the input limits).
+    pub fn convert(
+        &self,
+        bytes: &[u8],
+        ext_hint: Option<&str>,
+        opts: &ConvertOptions,
+    ) -> Result<ConvertResult, ConvertError> {
+        let format = detect_format(bytes, ext_hint);
+        let backend = self.pick(format, opts.backend)?;
+        tracing::debug!(%format, backend = backend.name(), "converting");
+        backend.convert(bytes, format, ext_hint, opts)
+    }
+
+    fn pick(&self, format: Format, choice: BackendChoice) -> Result<&dyn Converter, ConvertError> {
+        let native_ok = self.native.supports(format);
+        match choice {
+            BackendChoice::Native if native_ok => Ok(&self.native),
+            BackendChoice::Native => Err(ConvertError::UnsupportedFormat {
+                format,
+                hint: Some(
+                    "The native converter can't read this type; try the Auto or Python backend"
+                        .into(),
+                ),
+            }),
+            BackendChoice::Auto if native_ok => Ok(&self.native),
+            _ if self.python.is_available() => Ok(&self.python),
+            BackendChoice::Python => Err(ConvertError::BackendUnavailable {
+                backend: "python",
+                hint: INSTALL_HINT.into(),
+            }),
+            BackendChoice::Auto => Err(ConvertError::UnsupportedFormat {
+                format,
+                hint: Some(format!("To convert them, {}", lower_first(INSTALL_HINT))),
+            }),
+        }
+    }
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_lowercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CSV: &[u8] = b"a,b\n1,2\n";
+    const PDF: &[u8] = b"%PDF-1.4 fake";
+
+    fn router(python_program: &str) -> Router {
+        Router {
+            python: PythonBackend::with_program(python_program),
+            ..Default::default()
+        }
+    }
+
+    fn opts(backend: BackendChoice) -> ConvertOptions {
+        ConvertOptions {
+            backend,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn auto_prefers_native() {
+        let r = router("no-such-xyz").convert(CSV, Some("csv"), &opts(BackendChoice::Auto));
+        assert_eq!(r.unwrap().backend_used, "native");
+    }
+
+    #[test]
+    fn auto_pdf_without_python_explains_install() {
+        let e = router("no-such-xyz")
+            .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
+            .unwrap_err();
+        assert!(matches!(
+            e,
+            ConvertError::UnsupportedFormat {
+                format: Format::Pdf,
+                ..
+            }
+        ));
+        assert!(
+            e.to_string().contains("pip install 'markitdown[all]'"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn native_refuses_pdf() {
+        let e = router("no-such-xyz")
+            .convert(PDF, Some("pdf"), &opts(BackendChoice::Native))
+            .unwrap_err();
+        assert!(e.to_string().contains("Auto or Python"), "{e}");
+    }
+
+    #[test]
+    fn python_choice_without_python_is_unavailable() {
+        let e = router("no-such-xyz")
+            .convert(CSV, Some("csv"), &opts(BackendChoice::Python))
+            .unwrap_err();
+        assert!(matches!(
+            e,
+            ConvertError::BackendUnavailable {
+                backend: "python",
+                ..
+            }
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn python_paths_with_fake_markitdown() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fake");
+        std::fs::write(&p, "#!/bin/sh\necho fake-python\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let r = router(p.to_str().unwrap());
+        // Forced python, even for a native format.
+        let out = r
+            .convert(CSV, Some("csv"), &opts(BackendChoice::Python))
+            .unwrap();
+        assert_eq!(out.backend_used, "python");
+        // Auto falls back to python for PDF.
+        let out = r
+            .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
+            .unwrap();
+        assert_eq!((out.backend_used, out.format), ("python", Format::Pdf));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prefixed_docx_through_python_is_still_zip_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fake");
+        std::fs::write(&p, "#!/bin/sh\necho converted\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/docx/sample.docx");
+        let mut data = b"PREAMBLE".to_vec();
+        data.extend(std::fs::read(fixture).unwrap());
+        let o = ConvertOptions {
+            max_unzipped_bytes: 1,
+            ..opts(BackendChoice::Python)
+        };
+        let e = router(p.to_str().unwrap())
+            .convert(&data, Some("docx"), &o)
+            .unwrap_err();
+        assert!(matches!(e, ConvertError::ZipTooLarge { .. }), "{e:?}");
+    }
+
+    #[test]
+    fn limits_apply_before_conversion() {
+        let o = ConvertOptions {
+            max_input_bytes: 3,
+            ..Default::default()
+        };
+        let e = Router::default().convert(CSV, Some("csv"), &o).unwrap_err();
+        assert!(matches!(e, ConvertError::InputTooLarge { .. }));
+    }
+}
