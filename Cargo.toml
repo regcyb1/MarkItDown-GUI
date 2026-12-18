@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/cli"]
+# The Tauri app is its own workspace so core/CLI checks stay fast and need no webview libs.
+exclude = ["app/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

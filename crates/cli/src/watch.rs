@@ -5,11 +5,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use docdrop_core::{convert_file, ConvertOptions};
+use docdrop_core::{convert_file, has_folder_extension, ConvertOptions};
 use notify_debouncer_mini::notify::RecursiveMode;
 use notify_debouncer_mini::{new_debouncer, DebouncedEventBatch};
 
-use crate::{has_folder_ext, write_markdown, Job};
+use crate::{write_markdown, Job};
 
 /// Watch `dir` until the process is stopped. Only supported extensions are
 /// converted; `.md` files (our own outputs) are never picked up.
@@ -37,7 +37,7 @@ pub fn run(dir: &Path, output: Option<&Path>, opts: ConvertOptions) -> Result<()
         };
         for event in events {
             let src = &event.path;
-            if !src.is_file() || !has_folder_ext(src) {
+            if !src.is_file() || !has_folder_extension(src) {
                 continue;
             }
             let rel = src.strip_prefix(&dir).unwrap_or(src).with_extension("md");

@@ -1,0 +1,23 @@
+[package]
+name = "docdrop-app"
+description = "DocDrop desktop app"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.89"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+docdrop-core = { path = "../../crates/core" }
+notify-debouncer-mini = "0.8"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

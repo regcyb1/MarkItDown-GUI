@@ -1,0 +1,158 @@
+//! Tauri commands: thin glue between the web UI and `docdrop-core`.
+
+use std::path::{Path, PathBuf};
+
+use docdrop_core::{convert_file, has_folder_extension, BackendChoice, ConvertOptions};
+use pulldown_cmark::{html, Event, Options, Parser};
+use serde::Serialize;
+
+/// What the UI needs to show for one converted file.
+#[derive(Debug, Serialize)]
+pub struct ConvertResponse {
+    markdown: String,
+    title: Option<String>,
+    format: String,
+    backend_used: &'static str,
+    warnings: Vec<String>,
+}
+
+fn backend(name: &str) -> BackendChoice {
+    match name {
+        "native" => BackendChoice::Native,
+        "python" => BackendChoice::Python,
+        _ => BackendChoice::Auto,
+    }
+}
+
+/// Convert one file on a worker thread so the UI never blocks.
+#[tauri::command]
+pub async fn convert(path: String, backend_name: String) -> Result<ConvertResponse, String> {
+    let opts = ConvertOptions { backend: backend(&backend_name), ..Default::default() };
+    tauri::async_runtime::spawn_blocking(move || convert_file(Path::new(&path), &opts))
+        .await
+        .map_err(|_| "The conversion stopped unexpectedly.".to_string())?
+        .map(|r| ConvertResponse {
+            markdown: r.markdown,
+            title: r.title,
+            format: r.format.to_string(),
+            backend_used: r.backend_used,
+            warnings: r.warnings,
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Turn dropped/picked paths into a flat file list: folders are searched
+/// recursively for supported files; plain files are kept as they are.
+#[tauri::command]
+pub fn expand_paths(paths: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in paths.iter().map(PathBuf::from) {
+        if p.is_dir() {
+            out.extend(
+                walkdir::WalkDir::new(&p)
+                    .sort_by_file_name()
+                    .into_iter()
+                    .filter_map(Result::ok)
+                    .filter(|e| e.file_type().is_file() && has_folder_extension(e.path()))
+                    .map(|e| e.path().display().to_string()),
+            );
+        } else if p.is_file() {
+            out.push(p.display().to_string());
+        }
+    }
+    out
+}
+
+/// True if Microsoft's MarkItDown CLI can be found.
+#[tauri::command]
+pub async fn python_available() -> bool {
+    tauri::async_runtime::spawn_blocking(docdrop_core::python_backend_available)
+        .await
+        .unwrap_or(false)
+}
+
+/// Markdown → HTML for the preview. Raw HTML from documents is shown as
+/// text, never rendered, so a document can't inject markup or scripts.
+#[tauri::command]
+pub fn render_markdown(markdown: String) -> String {
+    let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    let events = Parser::new_ext(&markdown, opts).map(|e| match e {
+        Event::Html(t) | Event::InlineHtml(t) => Event::Text(t),
+        other => other,
+    });
+    let mut out = String::new();
+    html::push_html(&mut out, events);
+    out
+}
+
+/// Save Markdown next to the source file, or into `output_dir`.
+/// Returns the path written.
+#[tauri::command]
+pub fn save_markdown(
+    source: String,
+    markdown: String,
+    output_dir: Option<String>,
+) -> Result<String, String> {
+    let dest = markdown_path(Path::new(&source), output_dir.as_deref().map(Path::new))?;
+    std::fs::write(&dest, markdown)
+        .map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
+    Ok(dest.display().to_string())
+}
+
+pub(crate) fn markdown_path(source: &Path, output_dir: Option<&Path>) -> Result<PathBuf, String> {
+    let dest = match output_dir {
+        Some(dir) => {
+            let name = source.file_name().ok_or("The source has no file name.")?;
+            dir.join(Path::new(name).with_extension("md"))
+        }
+        None => source.with_extension("md"),
+    };
+    if dest == source {
+        return Err("Refusing to overwrite the original file.".into());
+    }
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_escapes_raw_html() {
+        let html = render_markdown("# Hi\n\n<script>alert(1)</script>\n\n| a |\n|---|\n| b |\n".into());
+        assert!(html.contains("<h1>Hi</h1>"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("<table>"));
+    }
+
+    #[test]
+    fn markdown_path_rules() {
+        let src = Path::new("/docs/report.docx");
+        assert_eq!(markdown_path(src, None).unwrap(), Path::new("/docs/report.md"));
+        assert_eq!(
+            markdown_path(src, Some(Path::new("/out"))).unwrap(),
+            Path::new("/out/report.md")
+        );
+        assert!(markdown_path(Path::new("/docs/a.md"), None).is_err());
+    }
+
+    #[test]
+    fn expand_paths_walks_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        for f in ["a.docx", "sub/b.csv", "c.md", "d.png"] {
+            std::fs::write(dir.path().join(f), "x").unwrap();
+        }
+        let got = expand_paths(vec![dir.path().display().to_string()]);
+        let names: Vec<_> = got.iter().map(|p| Path::new(p).file_name().unwrap()).collect();
+        assert_eq!(names, ["a.docx", "b.csv"]);
+    }
+
+    #[test]
+    fn backend_names() {
+        assert_eq!(backend("native"), BackendChoice::Native);
+        assert_eq!(backend("python"), BackendChoice::Python);
+        assert_eq!(backend("anything"), BackendChoice::Auto);
+    }
+}

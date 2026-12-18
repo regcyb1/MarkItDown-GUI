@@ -24,7 +24,9 @@ pub use detect::detect_format;
 pub use error::ConvertError;
 pub use output::write_output;
 pub use router::Router;
-pub use types::{BackendChoice, ConvertOptions, ConvertResult, Format};
+pub use types::{
+    has_folder_extension, BackendChoice, ConvertOptions, ConvertResult, Format, FOLDER_EXTENSIONS,
+};
 
 /// Convert a file on disk. The size limit is checked before the file is read.
 pub fn convert_file(path: &Path, opts: &ConvertOptions) -> Result<ConvertResult, ConvertError> {

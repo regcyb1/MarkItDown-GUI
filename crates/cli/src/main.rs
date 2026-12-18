@@ -7,7 +7,9 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use docdrop_core::{convert_file, write_output, BackendChoice, ConvertOptions};
+use docdrop_core::{
+    convert_file, has_folder_extension, write_output, BackendChoice, ConvertOptions,
+};
 
 /// Convert documents (DOCX, PPTX, XLSX, PDF, …) to Markdown.
 #[derive(Parser, Debug)]
@@ -66,12 +68,6 @@ impl From<Backend> for BackendChoice {
         }
     }
 }
-
-/// Extensions picked up when walking a folder (explicit files are always tried).
-/// `.md` is excluded so our own outputs are never re-converted.
-const FOLDER_EXTS: &[&str] = &[
-    "docx", "pptx", "xlsx", "xls", "csv", "json", "html", "htm", "txt", "pdf",
-];
 
 /// One file to convert and where its Markdown goes (relative to `-o`).
 struct Job {
@@ -172,7 +168,7 @@ fn collect(inputs: &[PathBuf]) -> Result<Vec<Job>> {
             for entry in walkdir::WalkDir::new(input).sort_by_file_name() {
                 let entry = entry.with_context(|| format!("could not read {}", input.display()))?;
                 let p = entry.path();
-                if entry.file_type().is_file() && has_folder_ext(p) {
+                if entry.file_type().is_file() && has_folder_extension(p) {
                     let rel = p.strip_prefix(input).unwrap_or(p).with_extension("md");
                     jobs.push(Job {
                         src: p.to_path_buf(),
@@ -191,10 +187,4 @@ fn collect(inputs: &[PathBuf]) -> Result<Vec<Job>> {
         }
     }
     Ok(jobs)
-}
-
-fn has_folder_ext(p: &Path) -> bool {
-    p.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| FOLDER_EXTS.contains(&e.to_ascii_lowercase().as_str()))
 }

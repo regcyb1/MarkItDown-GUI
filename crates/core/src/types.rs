@@ -2,6 +2,24 @@
 
 use std::fmt;
 
+/// Extensions picked up when scanning folders (explicit files are always tried).
+/// `.md` is left out so DocDrop never re-converts its own output.
+pub const FOLDER_EXTENSIONS: &[&str] = &[
+    "docx", "pptx", "xlsx", "xls", "csv", "json", "html", "htm", "txt", "pdf",
+];
+
+/// True if `path` has one of [`FOLDER_EXTENSIONS`] (case-insensitive).
+///
+/// ```
+/// assert!(docdrop_core::has_folder_extension("a/B.DOCX".as_ref()));
+/// assert!(!docdrop_core::has_folder_extension("notes.md".as_ref()));
+/// ```
+pub fn has_folder_extension(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| FOLDER_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// A document format DocDrop knows about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Format {
