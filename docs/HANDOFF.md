@@ -282,3 +282,14 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 | # | Finding | Fix |
 |---|---|---|
 | 1 | Generic RDF/XML treated as RSS | `rdf` root is a feed only if it declares `http://purl.org/rss/1.0/`; otherwise XML. Tests: generic RDF → Xml, RSS 1.0 → Rss. |
+
+---
+
+**Task:** T6.1 MCP server   **Branch:** task/T6.1-mcp (on top of T7.5)   **Round:** 1
+
+- `crates/cli/src/mcp.rs`: `docdrop mcp [--no-ocr] [--ocr-lang L]`; methods initialize (echoes client
+  protocol version), ping, tools/list, tools/call; notifications get no reply; parse error -32700, unknown
+  method -32601; tool errors returned as `isError: true` text. Blank results are errors (T7.11 rule);
+  warnings appended as an HTML comment.
+- Tests: unit (URIs, protocol), integration `mcp_server_converts_a_file` (real stdio round-trip).
+- README section for Claude Code / Claude Desktop.

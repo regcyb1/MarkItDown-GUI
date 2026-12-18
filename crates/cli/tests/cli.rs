@@ -215,3 +215,39 @@ fn start_watch(dir: &Path, args: &[&str]) -> std::process::Child {
     std::thread::sleep(std::time::Duration::from_millis(300)); // OS event stream warm-up
     child
 }
+
+#[test]
+fn mcp_server_converts_a_file() {
+    use std::io::{BufRead, BufReader, Write};
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("docdrop"))
+        .arg("mcp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let csv = fixture("csv/sample.csv");
+    let call = serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call",
+        "params":{"name":"convert_to_markdown","arguments":{"uri": format!("file://{}", csv.display())}}});
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+    writeln!(stdin, "{call}").unwrap();
+    drop(stdin); // EOF: server exits after answering
+    let lines: Vec<serde_json::Value> = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+        .collect();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["id"], 1);
+    let text = lines[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("| Apple |"), "{text}");
+}

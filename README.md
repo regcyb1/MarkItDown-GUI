@@ -13,6 +13,7 @@ Fast, local and offline. Written in Rust, with a small desktop app (Tauri 2) and
 - **Built-in OCR:** reads text in images, scanned PDF pages and pictures inside Office files.
 - **Desktop app:** drag and drop, live preview, copy or save, watch a folder, menu-bar / tray icon.
 - **CLI:** convert files and folders, print to stdout, or watch a folder.
+- **MCP server:** `docdrop mcp` lets Claude and other AI apps convert your local files.
 - **Private:** no uploads, no accounts, no telemetry. Nothing leaves your machine.
 - **Optional fallback:** for audio or old `.doc`/`.ppt`, DocDrop can call the Python
   [MarkItDown](https://github.com/microsoft/markitdown) CLI if you install it
@@ -60,6 +61,21 @@ docdrop watch inbox/ -o markdown/   # convert new or changed files automatically
 | `--no-ocr` | Don't read text inside images and scanned pages |
 
 Limits: inputs up to 100 MB; Office files are checked against zip bombs.
+
+## Use from AI apps (MCP)
+
+`docdrop mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server with one tool,
+`convert_to_markdown(uri)`, for local files (paths or `file://` URIs). Nothing is fetched from the network.
+
+**Claude Code:** `claude mcp add docdrop -- /path/to/docdrop mcp`
+
+**Claude Desktop** (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "docdrop": { "command": "/path/to/docdrop", "args": ["mcp"] } } }
+```
+
+Add `"--ocr-lang", "nep"` to the args for non-Latin scanned documents.
 
 ## Build from source
 

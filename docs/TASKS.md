@@ -81,7 +81,7 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 6 — Later
 
-- [ ] **T6.1 MCP server mode** (`docdrop mcp`) exposing `convert_to_markdown(uri)` via `rmcp`, stdio transport.
+- [r] **T6.1 MCP server mode** (`docdrop mcp`) exposing `convert_to_markdown(uri)`, stdio transport (hand-rolled, ADR-011).
 - [x] **T6.2 Evaluate native PDF** crates against golden outputs; decide in DECISIONS.md. *(done in T7.1, ADR-007)*
 - [x] **T6.3 macOS / Linux builds.** *(release workflow, T5.1)*
 
