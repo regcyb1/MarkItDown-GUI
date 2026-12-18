@@ -1,0 +1,16 @@
+DocDrop
+Copyright (c) 2026 Sudip Regmi
+
+This product can call, as an optional external program, the following software:
+
+MarkItDown — https://github.com/microsoft/markitdown
+Copyright (c) Microsoft Corporation.
+Licensed under the MIT License.
+
+DocDrop is an independent project. It is not affiliated with, sponsored by,
+or endorsed by Microsoft.
+
+Rust dependencies:
+
+anytomd — https://github.com/developer0hye/anytomd-rs
+Licensed under the Apache License, Version 2.0.

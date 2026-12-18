@@ -1,0 +1,9 @@
+[package]
+name = "docdrop-core"
+description = "Document to Markdown conversion core for DocDrop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

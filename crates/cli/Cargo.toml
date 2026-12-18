@@ -1,0 +1,14 @@
+[package]
+name = "docdrop-cli"
+description = "Command-line tool for DocDrop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "docdrop"
+path = "src/main.rs"
+
+[dependencies]
+docdrop-core = { path = "../core" }
