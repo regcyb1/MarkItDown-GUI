@@ -106,3 +106,14 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 
 ## Known gaps
 - T3.4 (DOCX bullets) and T3.5 (JSON fence/key order) added.
+
+---
+
+**T2.1 / T2.2 / T3 — Round 2 replies** (Codex review of the stack)
+
+| Finding | Action |
+|---|---|
+| 1 symlink/alias output overwrites input | Fixed. New `docdrop_core::write_output(source, dest, md)`: refuses when `dest == source` or both canonicalize to the same file (symlinks, `./` spellings → `ConvertError::WouldOverwriteInput`); otherwise writes a temp file in the same folder and renames over `dest`, so a hard link at `dest` is replaced, never written through. CLI + watch use it (app will too). Tests: `output::*` (symlink, alias, hard link, replace), CLI `symlinked_output_never_overwrites_input`. |
+| 2 fixtures without goldens silently skipped | Fixed. `collect_cases` starts from source fixtures; a missing golden is an error; every `native_default()` format must have ≥1 fixture. Tests: `missing_golden_is_an_error`, `native_default_format_without_fixture_is_an_error`. |
+| 3 structure ignores ordered lists / tables | Fixed. List items count `-` and `1.`/`1)`; `tables` counts table blocks (row counts kept). Test: `structure_catches_lost_ordered_item_and_table` (similarity ≥ 0.90 yet structure differs). |
+| T2.2 watch test env-blocked in reviewer sandbox | Passes locally on macOS (FSEvents); CI will run it on Linux/Windows. |

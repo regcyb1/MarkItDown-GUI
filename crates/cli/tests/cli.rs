@@ -126,3 +126,21 @@ fn watch_converts_new_file() {
     // Our own output must not be re-converted into drop.md.md or similar.
     assert!(!dir.path().join("drop.md.md").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinked_output_never_overwrites_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("notes.csv");
+    fs::copy(fixture("csv/sample.csv"), &src).unwrap();
+    std::os::unix::fs::symlink(&src, dir.path().join("notes.md")).unwrap();
+    docdrop()
+        .arg(&src)
+        .args(["--backend", "native"])
+        .assert()
+        .code(1);
+    assert_eq!(
+        fs::read(&src).unwrap(),
+        fs::read(fixture("csv/sample.csv")).unwrap()
+    );
+}

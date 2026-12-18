@@ -2,9 +2,9 @@
 //! Prints a score table; fails only for formats where `Format::native_default()` is true.
 //! Regenerate goldens with `scripts/make_golden.sh`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use docdrop_core::{detect_format, ConvertOptions, Converter, NativeBackend};
+use docdrop_core::{detect_format, ConvertOptions, Converter, Format, NativeBackend};
 
 /// Formats with `Format::native_default()` must have every fixture score
 /// >= THRESHOLD and pass structure checks.
@@ -53,54 +53,102 @@ fn similarity(a: &[String], b: &[String]) -> f64 {
 #[derive(Debug, PartialEq)]
 struct Structure {
     headings: usize,
+    tables: usize,
     table_rows: usize,
     list_items: usize,
 }
 
+fn is_table_row(l: &str) -> bool {
+    l.starts_with('|')
+}
+
+/// `- x` (bullets are normalised to `-`) or `1. x` / `1) x`.
+fn is_list_item(l: &str) -> bool {
+    let digits = l.chars().take_while(char::is_ascii_digit).count();
+    l.starts_with("- ")
+        || (digits > 0 && (l[digits..].starts_with(". ") || l[digits..].starts_with(") ")))
+}
+
 fn structure(lines: &[String]) -> Structure {
     let count = |f: &dyn Fn(&str) -> bool| lines.iter().filter(|l| f(l)).count();
+    // A table starts at a table row whose previous line is not one.
+    let tables = (0..lines.len())
+        .filter(|&i| is_table_row(&lines[i]) && (i == 0 || !is_table_row(&lines[i - 1])))
+        .count();
     Structure {
         headings: count(&|l| l.starts_with('#')),
-        table_rows: count(&|l| l.starts_with('|') && !is_table_sep(l)),
-        list_items: count(&|l| l.starts_with("- ")),
+        tables,
+        table_rows: count(&|l| is_table_row(l) && !is_table_sep(l)),
+        list_items: count(&is_list_item),
     }
+}
+
+/// One source fixture and its golden Markdown.
+struct Case {
+    fmt: String,
+    stem: String,
+    src: PathBuf,
+    golden: PathBuf,
+}
+
+/// Every source fixture must have a golden, and every native-default format
+/// must have at least one fixture. Discovery starts from sources, so a missing
+/// golden is an error rather than a silently skipped check.
+fn collect_cases(root: &Path) -> Result<Vec<Case>, String> {
+    let mut cases = Vec::new();
+    for dir in std::fs::read_dir(root).map_err(|e| e.to_string())? {
+        let dir = dir.map_err(|e| e.to_string())?.path();
+        let fmt = dir.file_name().unwrap().to_string_lossy().into_owned();
+        if !dir.is_dir() || fmt == "golden" {
+            continue;
+        }
+        for f in std::fs::read_dir(&dir).map_err(|e| e.to_string())? {
+            let src = f.map_err(|e| e.to_string())?.path();
+            let stem = src.file_stem().unwrap().to_string_lossy().into_owned();
+            let golden = root.join("golden").join(&fmt).join(format!("{stem}.md"));
+            if !golden.is_file() {
+                return Err(format!("missing golden {}", golden.display()));
+            }
+            cases.push(Case {
+                fmt: fmt.clone(),
+                stem,
+                src,
+                golden,
+            });
+        }
+    }
+    cases.sort_by(|a, b| (&a.fmt, &a.stem).cmp(&(&b.fmt, &b.stem)));
+    use Format::*;
+    let all = [Docx, Pptx, Xlsx, Xls, Csv, Json, Html, Txt, Pdf];
+    for f in all.into_iter().filter(|f| f.native_default()) {
+        if !cases.iter().any(|c| c.fmt == f.extension()) {
+            return Err(format!("native-default format {f} has no fixture"));
+        }
+    }
+    Ok(cases)
 }
 
 #[test]
 fn parity_against_golden() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let opts = ConvertOptions::default();
-    let mut goldens: Vec<_> = std::fs::read_dir(root.join("golden"))
-        .unwrap()
-        .flat_map(|d| std::fs::read_dir(d.unwrap().path()).unwrap())
-        .map(|e| e.unwrap().path())
-        .collect();
-    goldens.sort();
     let (mut rows, mut failures) = (Vec::new(), Vec::new());
-    for golden in goldens {
-        let fmt = golden
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_owned();
-        let stem = golden.file_stem().unwrap().to_str().unwrap().to_owned();
-        let bytes = std::fs::read(root.join(&fmt).join(format!("{stem}.{fmt}"))).unwrap();
-        let format = detect_format(&bytes, Some(&fmt));
+    for c in collect_cases(&root).unwrap() {
+        let bytes = std::fs::read(&c.src).unwrap();
+        let format = detect_format(&bytes, Some(&c.fmt));
         if !NativeBackend.supports(format) {
             continue;
         }
         let native = NativeBackend
-            .convert(&bytes, format, Some(&fmt), &opts)
+            .convert(&bytes, format, Some(&c.fmt), &opts)
             .unwrap();
         let a = normalize(&native.markdown);
-        let b = normalize(&std::fs::read_to_string(&golden).unwrap());
+        let b = normalize(&std::fs::read_to_string(&c.golden).unwrap());
         let score = similarity(&a, &b);
         let (sa, sb) = (structure(&a), structure(&b));
         let ok = sa == sb;
         let verdict = if ok { "ok" } else { "MISMATCH" };
+        let (fmt, stem) = (&c.fmt, &c.stem);
         rows.push(format!(
             "{fmt:<5} {stem:<10} {score:>5.3}  {verdict:<8} native={sa:?} golden={sb:?}"
         ));
@@ -109,12 +157,43 @@ fn parity_against_golden() {
         }
     }
     eprintln!("\nformat fixture    score  structure\n{}", rows.join("\n"));
-    assert!(!rows.is_empty(), "no golden files found");
     assert!(
         failures.is_empty(),
         "native-default formats below parity:\n{}",
         failures.join("\n")
     );
+}
+
+#[test]
+fn missing_golden_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("html")).unwrap();
+    std::fs::create_dir_all(dir.path().join("golden")).unwrap();
+    std::fs::write(dir.path().join("html/a.html"), "<p>x</p>").unwrap();
+    let err = collect_cases(dir.path()).err().unwrap();
+    assert!(err.contains("missing golden"), "{err}");
+}
+
+#[test]
+fn native_default_format_without_fixture_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("golden")).unwrap();
+    let err = collect_cases(dir.path()).err().unwrap();
+    assert!(err.contains("has no fixture"), "{err}");
+}
+
+#[test]
+fn structure_catches_lost_ordered_item_and_table() {
+    let prose: String = (0..20).map(|i| format!("Line {i}\n")).collect();
+    let a = normalize(&prose);
+    let b = normalize(&format!("{prose}1. Lost item\n"));
+    assert!(similarity(&a, &b) >= THRESHOLD);
+    assert_ne!(structure(&a), structure(&b));
+    // Same rows, but split into two tables.
+    let one = normalize("| a |\n|---|\n| b |\n| c |\n");
+    let two = normalize("| a |\n|---|\n| b |\ntext\n| c |\n");
+    assert_eq!(structure(&one).tables, 1);
+    assert_eq!(structure(&two).tables, 2);
 }
 
 #[test]
@@ -125,12 +204,11 @@ fn normalize_and_similarity() {
     assert_eq!(a[3], b[3]);
     assert!((similarity(&a, &a) - 1.0).abs() < 1e-9);
     assert_eq!(similarity(&a, &[]), 0.0);
-    assert_eq!(
-        structure(&a),
-        Structure {
-            headings: 1,
-            table_rows: 1,
-            list_items: 1
-        }
-    );
+    let want = Structure {
+        headings: 1,
+        tables: 1,
+        table_rows: 1,
+        list_items: 1,
+    };
+    assert_eq!(structure(&a), want);
 }

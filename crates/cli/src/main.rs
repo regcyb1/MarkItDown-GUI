@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use docdrop_core::{convert_file, BackendChoice, ConvertOptions};
+use docdrop_core::{convert_file, write_output, BackendChoice, ConvertOptions};
 
 /// Convert documents (DOCX, PPTX, XLSX, PDF, …) to Markdown.
 #[derive(Parser, Debug)]
@@ -160,14 +160,7 @@ fn write_markdown(job: &Job, output: Option<&Path>, markdown: &str) -> Result<Pa
         Some(dir) => dir.join(&job.rel_out),
         None => job.src.with_extension("md"),
     };
-    if dest == job.src {
-        bail!("refusing to overwrite the input file");
-    }
-    if let Some(parent) = dest.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("could not create {}", parent.display()))?;
-    }
-    std::fs::write(&dest, markdown)
+    write_output(&job.src, &dest, markdown)
         .with_context(|| format!("could not write {}", dest.display()))?;
     Ok(dest)
 }
