@@ -1,0 +1,102 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+
+fn fixture(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures")
+        .join(rel)
+}
+
+fn docdrop() -> Command {
+    Command::cargo_bin("docdrop").unwrap()
+}
+
+#[test]
+fn stdout_mode_prints_markdown() {
+    let out = docdrop()
+        .arg(fixture("csv/sample.csv"))
+        .arg("--stdout")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("| Apple |"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Converted 1, failed 0."));
+}
+
+#[test]
+fn writes_next_to_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("notes.html");
+    fs::copy(fixture("html/sample.html"), &src).unwrap();
+    docdrop().arg(&src).assert().success();
+    let md = fs::read_to_string(dir.path().join("notes.md")).unwrap();
+    assert!(md.contains("# Pancakes"));
+}
+
+#[test]
+fn folder_recursive_into_output_dir() {
+    let src = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::create_dir(src.path().join("sub")).unwrap();
+    fs::copy(fixture("docx/sample.docx"), src.path().join("a.docx")).unwrap();
+    fs::copy(fixture("xlsx/sample.xlsx"), src.path().join("sub/b.xlsx")).unwrap();
+    fs::write(src.path().join("old.md"), "ignored").unwrap();
+    fs::write(src.path().join("pic.png"), "ignored").unwrap();
+    docdrop()
+        .arg(src.path())
+        .args(["-o"])
+        .arg(out.path())
+        .args(["--backend", "native"])
+        .assert()
+        .success();
+    assert!(fs::read_to_string(out.path().join("a.md"))
+        .unwrap()
+        .contains("Garden Club"));
+    assert!(fs::read_to_string(out.path().join("sub/b.md"))
+        .unwrap()
+        .contains("Banana"));
+    assert!(!out.path().join("old.md").exists());
+    assert!(!out.path().join("pic.md").exists());
+}
+
+#[test]
+fn failure_sets_exit_code_and_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let bad = dir.path().join("broken.docx");
+    fs::write(&bad, "not really a docx").unwrap();
+    let out = docdrop()
+        .arg(fixture("csv/sample.csv"))
+        .arg(&bad)
+        .args(["--backend", "native", "-o"])
+        .arg(dir.path())
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("Converted 1, failed 1."), "{err}");
+    assert!(err.contains("broken.docx"), "{err}");
+}
+
+#[test]
+fn missing_input_is_friendly_error() {
+    let out = docdrop()
+        .arg("no/such/file.docx")
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not exist"));
+}
+
+#[test]
+fn refuses_to_overwrite_markdown_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("readme.md");
+    fs::write(&src, "# keep me").unwrap();
+    docdrop().arg(&src).assert().code(1);
+    assert_eq!(fs::read_to_string(&src).unwrap(), "# keep me");
+}

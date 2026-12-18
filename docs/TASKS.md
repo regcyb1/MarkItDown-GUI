@@ -45,11 +45,13 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 2 — CLI
 
-- [ ] **T2.1 CLI** — `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`; recursive folders; summary at end (converted / failed).
+- [r] **T2.1 CLI** — `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`; recursive folders; summary at end (converted / failed).
   *Accept:* integration tests with `assert_cmd`; exit code 1 if any file failed.
 
 - [ ] **T2.2 Watch mode** — `docdrop watch <dir>` using `notify`; converts new/changed supported files, ignores its own `.md` outputs, debounces.
   *Accept:* test drops a file into a temp dir and sees the `.md` appear.
+
+- [ ] **T2.3 Output name collisions** — `a.docx` + `a.pdf` both map to `a.md`; detect and pick a unique name (e.g. `a.pdf.md`) instead of overwriting.
 
 ## Phase 3 — Parity harness
 

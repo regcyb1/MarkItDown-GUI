@@ -46,3 +46,21 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 ## Known gaps / follow-up tasks added to TASKS.md
 - Timeout/argv tests are unix-only (Windows CI covers missing-program path only).
 - Added T1.7: nested archives (zip inside zip) are only bounded by the outer limits; MarkItDown's ZIP converter recurses.
+
+---
+
+**Task:** T2.1 — CLI   **Branch:** task/T2.1-cli (stacked on task/T1-core)   **Round:** 1
+
+## What I changed
+- `crates/cli/src/main.rs`: clap derive; `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`.
+  Folders walked recursively (walkdir, no symlink follow, sorted); only known extensions picked up from folders,
+  `.md` excluded. Explicit files always tried. Output: `<stem>.md` next to source, or mirrored tree under `-o`.
+  Per-file `ok`/`FAIL` lines + `Converted N, failed M.` on stderr; exit 1 if any failed. Refuses to overwrite an input.
+- `crates/cli/tests/cli.rs`: 6 `assert_cmd` integration tests.
+
+## Checks
+- [x] fmt  - [x] clippy -D warnings  - [x] test (42 total)
+
+## Decisions / assumptions
+- New deps: `clap`, `anyhow`, `walkdir` (cli only). `--stdout` conflicts with `-o`.
+- Two inputs with the same stem (a.docx + a.pdf) write the same `a.md`; last wins. Logged as follow-up T2.3.
