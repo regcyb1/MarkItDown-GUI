@@ -48,6 +48,13 @@ impl Format {
         }
     }
 
+    /// True if Auto should use the native backend even when MarkItDown is
+    /// installed. Only formats that pass the parity tests (SPEC §4) are listed;
+    /// change this together with DECISIONS.md.
+    pub fn native_default(self) -> bool {
+        matches!(self, Format::Csv | Format::Html | Format::Txt)
+    }
+
     /// True for formats stored as ZIP archives (need zip-bomb checks).
     pub fn is_zip(self) -> bool {
         matches!(self, Format::Docx | Format::Pptx | Format::Xlsx)

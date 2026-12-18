@@ -46,3 +46,80 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 ## Known gaps / follow-up tasks added to TASKS.md
 - Timeout/argv tests are unix-only (Windows CI covers missing-program path only).
 - Added T1.7: nested archives (zip inside zip) are only bounded by the outer limits; MarkItDown's ZIP converter recurses.
+
+---
+
+**Task:** T2.1 — CLI   **Branch:** task/T2.1-cli (stacked on task/T1-core)   **Round:** 1
+
+## What I changed
+- `crates/cli/src/main.rs`: clap derive; `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`.
+  Folders walked recursively (walkdir, no symlink follow, sorted); only known extensions picked up from folders,
+  `.md` excluded. Explicit files always tried. Output: `<stem>.md` next to source, or mirrored tree under `-o`.
+  Per-file `ok`/`FAIL` lines + `Converted N, failed M.` on stderr; exit 1 if any failed. Refuses to overwrite an input.
+- `crates/cli/tests/cli.rs`: 6 `assert_cmd` integration tests.
+
+## Checks
+- [x] fmt  - [x] clippy -D warnings  - [x] test (42 total)
+
+## Decisions / assumptions
+- New deps: `clap`, `anyhow`, `walkdir` (cli only). `--stdout` conflicts with `-o`.
+- Two inputs with the same stem (a.docx + a.pdf) write the same `a.md`; last wins. Logged as follow-up T2.3.
+
+---
+
+**Task:** T2.2 — Watch mode   **Branch:** task/T2.2-watch (stacked on task/T2.1-cli)   **Round:** 1
+
+## What I changed
+- `docdrop watch <dir> [-o DIR] [--backend ...]` subcommand (`crates/cli/src/watch.rs`), `notify-debouncer-mini` 0.8
+  (500 ms debounce, recursive). Converts new/changed files with folder extensions; `.md` never picked up, so own outputs are ignored.
+  Existing files at start are not converted (only new/changed). Errors per file are printed, watcher keeps running.
+- Shared `write_markdown` helper extracted in `main.rs` (used by convert + watch).
+- Test `watch_converts_new_file`: spawns watcher, drops CSV, waits for `.md` (≤15 s), checks no `.md.md`.
+
+## Checks
+- [x] fmt  - [x] clippy -D warnings  - [x] test (49 total)
+
+## Decisions / assumptions
+- New dep: `notify-debouncer-mini` (cli only; re-exports `notify`).
+- A file literally named `watch` must be passed as `./watch` (clap subcommand wins).
+
+---
+
+**Task:** T3.1–T3.3 — Parity harness   **Branch:** task/T3-parity (stacked on task/T2.2-watch)   **Round:** 1
+
+## What I changed
+- T3.1 `scripts/make_fixtures.py` gains an XLSX sheet with a merged header cell (fixtures already cover headings,
+  lists, tables, links, speaker notes; all synthetic). Other binaries left untouched (regen only changes timestamps).
+- T3.2 `scripts/make_golden.sh` → `fixtures/golden/<format>/<name>.md` via `markitdown` (0.1.10).
+- T3.3 `crates/core/tests/parity.rs`: normalised line LCS ratio (difflib-style) + heading/table-row/list counts;
+  prints a table; fails only for `Format::native_default()` formats below 0.90 or with structure mismatch.
+- Router: Auto now uses native only for `native_default()` formats (CSV/HTML/TXT), else python if available,
+  else native. See ADR-005 (score table). Router + lib tests updated.
+
+## Checks
+- [x] fmt  - [x] clippy -D warnings  - [x] test
+
+## Decisions / assumptions
+- Normalisation also unifies `*`/`-` bullets and table separator rows (Markdown-equivalent syntax).
+- This changes T1.6 Auto behaviour (was: native whenever supported). Justified by AGENTS.md "formats move
+  to native only when parity tests pass".
+
+## Known gaps
+- T3.4 (DOCX bullets) and T3.5 (JSON fence/key order) added.
+
+---
+
+**T2.1 / T2.2 / T3 — Round 2 replies** (Codex review of the stack)
+
+| Finding | Action |
+|---|---|
+| 1 symlink/alias output overwrites input | Fixed. New `docdrop_core::write_output(source, dest, md)`: refuses when `dest == source` or both canonicalize to the same file (symlinks, `./` spellings → `ConvertError::WouldOverwriteInput`); otherwise writes a temp file in the same folder and renames over `dest`, so a hard link at `dest` is replaced, never written through. CLI + watch use it (app will too). Tests: `output::*` (symlink, alias, hard link, replace), CLI `symlinked_output_never_overwrites_input`. |
+| 2 fixtures without goldens silently skipped | Fixed. `collect_cases` starts from source fixtures; a missing golden is an error; every `native_default()` format must have ≥1 fixture. Tests: `missing_golden_is_an_error`, `native_default_format_without_fixture_is_an_error`. |
+| 3 structure ignores ordered lists / tables | Fixed. List items count `-` and `1.`/`1)`; `tables` counts table blocks (row counts kept). Test: `structure_catches_lost_ordered_item_and_table` (similarity ≥ 0.90 yet structure differs). |
+| T2.2 watch test env-blocked in reviewer sandbox | Passes locally on macOS (FSEvents); CI will run it on Linux/Windows. |
+
+**T3 — Round 3 reply**
+
+| Finding | Action |
+|---|---|
+| R2-1 blank-separated tables counted as one | Fixed. Similarity still uses `normalize` (blanks dropped); structure now uses `lines_with_blanks`, so a blank line ends a table block. Test: `structure_catches_tables_merged_across_blank_line` (Codex's exact repro, similarity ≥ 0.90, tables 2 vs 1). Parity scores unchanged. |

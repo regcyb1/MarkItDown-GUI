@@ -45,17 +45,22 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 2 — CLI
 
-- [ ] **T2.1 CLI** — `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`; recursive folders; summary at end (converted / failed).
+- [x] **T2.1 CLI** — `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`; recursive folders; summary at end (converted / failed).
   *Accept:* integration tests with `assert_cmd`; exit code 1 if any file failed.
 
-- [ ] **T2.2 Watch mode** — `docdrop watch <dir>` using `notify`; converts new/changed supported files, ignores its own `.md` outputs, debounces.
+- [x] **T2.2 Watch mode** — `docdrop watch <dir>` using `notify`; converts new/changed supported files, ignores its own `.md` outputs, debounces.
   *Accept:* test drops a file into a temp dir and sees the `.md` appear.
+
+- [ ] **T2.3 Output name collisions** — `a.docx` + `a.pdf` both map to `a.md`; detect and pick a unique name (e.g. `a.pdf.md`) instead of overwriting.
 
 ## Phase 3 — Parity harness
 
-- [ ] **T3.1 Fixtures** — small synthetic DOCX/PPTX/XLSX/CSV/HTML/PDF samples (headings, lists, tables, links, merged cells, speaker notes). No real data.
-- [ ] **T3.2 Golden generator** — `scripts/make_golden.sh` runs Python MarkItDown over fixtures → `fixtures/golden/*.md`.
-- [ ] **T3.3 Parity tests** — similarity score + structure checks per SPEC §4; prints a table of scores; fails below threshold only for formats marked "native default".
+- [x] **T3.1 Fixtures** — small synthetic DOCX/PPTX/XLSX/CSV/HTML/PDF samples (headings, lists, tables, links, merged cells, speaker notes). No real data.
+- [x] **T3.2 Golden generator** — `scripts/make_golden.sh` runs Python MarkItDown over fixtures → `fixtures/golden/*.md`.
+- [x] **T3.3 Parity tests** — similarity score + structure checks per SPEC §4; prints a table of scores; fails below threshold only for formats marked "native default".
+
+- [ ] **T3.4 DOCX list parity** — native drops bullets for `List Bullet` style paragraphs (style-level numbering). Fix upstream in `anytomd` or post-process; goal DOCX ≥ 0.90.
+- [ ] **T3.5 JSON parity** — native wraps JSON in a code fence and sorts keys; decide which output we want, then align.
 
 ## Phase 4 — Desktop app (Tauri 2)
 

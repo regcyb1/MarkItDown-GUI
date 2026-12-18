@@ -61,6 +61,9 @@ pub enum ConvertError {
     /// The file is damaged or not what its type claims.
     #[error("The file looks damaged or is not a valid document ({0}).")]
     InvalidDocument(String),
+    /// The output path is the input file (or a link to it).
+    #[error("Refusing to overwrite the original file.")]
+    WouldOverwriteInput,
     /// Reading or writing a file failed.
     #[error("Could not read or write a file: {0}")]
     Io(#[from] std::io::Error),

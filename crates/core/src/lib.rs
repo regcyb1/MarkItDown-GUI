@@ -11,6 +11,7 @@ pub mod converter;
 mod detect;
 mod error;
 mod limits;
+mod output;
 mod router;
 mod types;
 
@@ -21,6 +22,7 @@ pub use converter::python::{PythonBackend, INSTALL_HINT};
 pub use converter::Converter;
 pub use detect::detect_format;
 pub use error::ConvertError;
+pub use output::write_output;
 pub use router::Router;
 pub use types::{BackendChoice, ConvertOptions, ConvertResult, Format};
 
@@ -59,7 +61,11 @@ mod tests {
     #[test]
     fn convert_file_fixture_and_missing() {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docx/sample.docx");
-        let r = convert_file(&p, &ConvertOptions::default()).unwrap();
+        let native = ConvertOptions {
+            backend: BackendChoice::Native,
+            ..Default::default()
+        };
+        let r = convert_file(&p, &native).unwrap();
         assert_eq!((r.format, r.backend_used), (Format::Docx, "native"));
         let e = convert_file(Path::new("no/such/file.docx"), &ConvertOptions::default());
         assert!(matches!(e, Err(ConvertError::Io(_))));
