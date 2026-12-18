@@ -75,15 +75,15 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 5 — Release
 
-- [ ] **T5.1 Windows installer** via `tauri build`; GitHub Release workflow on tag `v*`.
-- [ ] **T5.2 User guide** in README with screenshots.
-- [ ] **T5.3 Changelog** (`CHANGELOG.md`, Keep a Changelog style).
+- [r] **T5.1 Windows installer** via `tauri build`; GitHub Release workflow on tag `v*`.
+- [ ] **T5.2 User guide** in README with screenshots. *(guide text done; screenshots still missing)*
+- [r] **T5.3 Changelog** (`CHANGELOG.md`, Keep a Changelog style).
 
 ## Phase 6 — Later
 
 - [ ] **T6.1 MCP server mode** (`docdrop mcp`) exposing `convert_to_markdown(uri)` via `rmcp`, stdio transport.
 - [x] **T6.2 Evaluate native PDF** crates against golden outputs; decide in DECISIONS.md. *(done in T7.1, ADR-007)*
-- [ ] **T6.3 macOS / Linux builds.**
+- [r] **T6.3 macOS / Linux builds.** *(release workflow, T5.1)*
 
 ## Phase 7 — Rust first (owner request)
 
@@ -97,3 +97,4 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [ ] **T7.6 PDF tables** — `pdf_oxide` leaves borderless tables as text lines; try table detection options or post-processing.
 - [x] **T7.9 Menu-bar / tray icon** — DocDrop in the macOS menu bar (Windows tray): open window, convert files/folder, quit; closing the window keeps it running.
 - [ ] **T7.10 Copy anytomd .xls describer bug upstream** — anytomd fails on legacy `.xls` when an `image_describer` is set (we skip OCR there); report/fix upstream.
+- [ ] **T5.4 Code signing** — Apple Developer ID + notarization, Windows signing; secrets in GitHub Actions.

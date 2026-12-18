@@ -147,3 +147,12 @@ LLM image captions (v2, needs network + key); IPTC/XMP title/keywords for images
 
 **Licence:** model weights are CC BY-SA 4.0 (trained on HierText). We redistribute them unmodified with
 the required attribution in NOTICE; our code stays MIT. Release CLI/app size grows by the ~12 MB of models.
+
+---
+
+## ADR-009 — Release pipeline (T5.1, T5.3, T6.3)
+**Status:** Accepted
+
+Tag `v*` → GitHub Actions builds the app with `tauri-action` (macOS arm64 + x64, Windows, Linux) and CLI
+archives (binary + `models/`) into a **draft** release; a human publishes it. Builds are unsigned for now
+(README explains Gatekeeper/SmartScreen); code signing is a later task. Changelog: Keep a Changelog.
