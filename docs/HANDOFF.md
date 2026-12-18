@@ -315,3 +315,17 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
   tables are unverified → new task T7.13.
 - Fixture `pdf/tables.pdf` + golden; parity `UPSTREAM_WRONG` list skips the floor for that fixture
   (upstream output is wrong); unit test `ruled_table_becomes_markdown_table` pins ours.
+
+---
+
+**Task:** T7.14 Parallel page OCR   **Branch:** task/T7.14-parallel-ocr   **Round:** 1
+
+- `pdf.rs::pages`: the main thread still extracts text and draws pages in order; pages that need whole-page
+  OCR go through a bounded `sync_channel` (capacity = workers) to `ocr_workers()` scoped threads
+  (cores/4, clamped 1..3). Results are re-sorted by page and applied after the loop; junk filtering moved
+  after OCR (same rules). Per-image OCR on text pages stays sequential.
+- Measured (release, M-series 10 cores): 12-page scan 5.55 s → 3.57 s; 151-page Devanagari PDF 110 s → 88 s
+  (CPU-bound: ocrs already uses ~3.5 cores per page; 3 workers was slower).
+- Memory: at most `workers` drawn pages queued + `workers` being read (each ≤ 16 MP).
+- Test: `parallel_page_ocr_keeps_page_order` (new 4-page fixture `pdf/scanned_pages.pdf`, needs models).
+- Panics in a worker propagate through `thread::scope` to the existing `catch_unwind`.

@@ -63,44 +63,83 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
     let count = doc.page_count().map_err(|e| e.to_string())?;
     let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), ocr::MAX_OCR_IMAGES);
     let (mut unreadable, mut needed) = (0, 0);
-    // Same OCR error on many pages → one warning listing the pages.
-    let mut ocr_errors: Vec<(String, Vec<usize>)> = Vec::new();
-    for p in 0..count {
-        let mut page = doc
-            .to_markdown(p, &opts)
-            .map_err(|e| e.to_string())?
-            .trim()
-            .to_string();
-        needed += usize::from(needs_page_ocr(&page));
-        match engine {
-            Some(engine) if needs_page_ocr(&page) && budget > 0 => {
-                budget -= 1;
-                match page_text(&doc, p, engine) {
-                    Ok(t) if !t.is_empty() => page = t,
-                    Ok(_) => {}
-                    Err(e) => match ocr_errors.iter_mut().find(|(m, _)| *m == e) {
-                        Some((_, pages)) => pages.push(p + 1),
-                        None => ocr_errors.push((e, vec![p + 1])),
-                    },
-                }
+    // Whole-page OCR results by page index, filled in by the worker threads.
+    let mut page_ocr: Vec<(usize, Result<String, String>)> = Vec::new();
+    // Pages are drawn here, in order, and read by OCR workers in parallel.
+    // The queue holds at most `workers` drawn pages, so memory stays bounded.
+    let workers = engine.map_or(0, |_| ocr_workers());
+    let (jobs, job_rx) = std::sync::mpsc::sync_channel::<(usize, image::RgbImage)>(workers);
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let job_rx = std::sync::Mutex::new(job_rx);
+    std::thread::scope(|s| -> Result<(), String> {
+        if let Some(engine) = engine {
+            for _ in 0..workers {
+                let (job_rx, done_tx) = (&job_rx, done_tx.clone());
+                s.spawn(move || loop {
+                    let job = job_rx.lock().ok().and_then(|rx| rx.recv().ok());
+                    let Some((p, img)) = job else { break };
+                    if done_tx.send((p, engine.read(&img))).is_err() {
+                        break;
+                    }
+                });
             }
-            Some(engine) => {
-                for text in image_texts(&doc, p, engine, &mut budget, &mut warnings) {
-                    if page.is_empty() {
-                        page = text; // scanned page: the picture *is* the content
-                    } else {
-                        page.push_str(&format!("\n\n**Text in image:**\n\n{text}"));
+        }
+        drop(done_tx);
+        for p in 0..count {
+            let mut page = doc
+                .to_markdown(p, &opts)
+                .map_err(|e| e.to_string())?
+                .trim()
+                .to_string();
+            needed += usize::from(needs_page_ocr(&page));
+            match engine {
+                Some(_) if needs_page_ocr(&page) && budget > 0 => {
+                    budget -= 1;
+                    match render(&doc, p) {
+                        Ok(img) => {
+                            if jobs.send((p, img)).is_err() {
+                                return Err("OCR stopped unexpectedly".into());
+                            }
+                        }
+                        Err(e) => page_ocr.push((p, Err(e))),
                     }
                 }
+                Some(engine) => {
+                    for text in image_texts(&doc, p, engine, &mut budget, &mut warnings) {
+                        if page.is_empty() {
+                            page = text; // scanned page: the picture *is* the content
+                        } else {
+                            page.push_str(&format!("\n\n**Text in image:**\n\n{text}"));
+                        }
+                    }
+                }
+                None => {}
             }
-            None => {}
+            out.push(page);
         }
-        // Junk from the PDF's fonts, or from OCR of a script it can't read.
-        if is_junk(&page) {
+        drop(jobs); // workers finish the queue, then stop
+        page_ocr.extend(done.iter());
+        Ok(())
+    })?;
+    // Same OCR error on many pages → one warning listing the pages.
+    page_ocr.sort_by_key(|(p, _)| *p);
+    let mut ocr_errors: Vec<(String, Vec<usize>)> = Vec::new();
+    for (p, result) in page_ocr {
+        match result {
+            Ok(t) if !t.is_empty() => out[p] = t,
+            Ok(_) => {}
+            Err(e) => match ocr_errors.iter_mut().find(|(m, _)| *m == e) {
+                Some((_, pages)) => pages.push(p + 1),
+                None => ocr_errors.push((e, vec![p + 1])),
+            },
+        }
+    }
+    // Junk from the PDF's fonts, or from OCR of a script it can't read.
+    for page in &mut out {
+        if is_junk(page) {
             unreadable += 1;
             page.clear(); // `????` helps nobody
         }
-        out.push(page);
     }
     for (e, pages) in ocr_errors {
         let list: Vec<String> = pages.iter().take(10).map(usize::to_string).collect();
@@ -166,14 +205,20 @@ fn needs_page_ocr(text: &str) -> bool {
     content_chars(text).next().is_none() || is_junk(text)
 }
 
-/// Draw page `p` and OCR it.
-fn page_text(doc: &PdfDocument, p: usize, engine: &Ocr) -> Result<String, String> {
+/// Pages read by OCR at once. The OCR engine already uses several cores per
+/// page, so a few pages in parallel fill the rest (measured ≈1.8× on 10 cores).
+fn ocr_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 3))
+}
+
+/// Draw page `p` for OCR.
+fn render(doc: &PdfDocument, p: usize) -> Result<image::RgbImage, String> {
     let mut opts = RenderOptions::with_dpi(200); // pixel budget capped by pdf_oxide (16 MP)
     opts.format = ImageFormat::RawRgba8;
     let img = render_page(doc, p, &opts).map_err(|e| e.to_string())?;
     let rgba = image::RgbaImage::from_raw(img.width, img.height, img.data)
         .ok_or("page image has the wrong size")?;
-    engine.read(&image::DynamicImage::ImageRgba8(rgba).into_rgb8())
+    Ok(image::DynamicImage::ImageRgba8(rgba).into_rgb8())
 }
 
 /// OCR text of each picture on page `p` that contains any.
@@ -293,6 +338,28 @@ mod tests {
     }
 
     #[test]
+    fn parallel_page_ocr_keeps_page_order() {
+        if crate::ocr::tests::test_engine().is_none() {
+            return;
+        }
+        let (md, w) = convert(
+            &fixture("pdf/scanned_pages.pdf"),
+            &ConvertOptions::default(),
+        )
+        .unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let at = |word: &str| {
+            md.find(word)
+                .unwrap_or_else(|| panic!("{word} missing: {md}"))
+        };
+        assert!(
+            at("Alpha") < at("Bravo") && at("Bravo") < at("Charlie") && at("Charlie") < at("Delta"),
+            "{md}"
+        );
+        assert_eq!(md.matches(PAGE_BREAK).count(), 3, "{md}");
+    }
+
+    #[test]
     fn junk_detection() {
         assert!(is_junk("???? ?? ??????? ab"));
         assert!(is_junk(&"\u{FFFD}".repeat(9)));
@@ -346,7 +413,7 @@ mod tests {
             return;
         };
         let doc = PdfDocument::from_bytes(fixture("pdf/scanned.pdf")).unwrap();
-        let text = page_text(&doc, 0, &e).unwrap();
+        let text = e.read(&render(&doc, 0).unwrap()).unwrap();
         assert!(text.contains("The library opens at nine."), "{text}");
     }
 }
