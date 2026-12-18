@@ -88,6 +88,28 @@ fn push_text(out: &mut [Elem], stack: &[usize], s: &str) {
     }
 }
 
+/// XML bytes as text, honouring a BOM, then valid UTF-8, then the
+/// `<?xml … encoding="…"?>` declaration; unknown labels fall back to lossy UTF-8.
+pub(crate) fn decode(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    if let Some((enc, _)) = encoding_rs::Encoding::for_bom(bytes) {
+        return enc.decode_with_bom_removal(bytes).0;
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.into();
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
+    let label = head
+        .strip_prefix("<?xml")
+        .and_then(|d| d.split("?>").next())
+        .and_then(|d| d.split("encoding=").nth(1))
+        .and_then(|r| r.trim_start_matches(['"', '\'']).split(['"', '\'']).next())
+        .and_then(|l| encoding_rs::Encoding::for_label(l.trim().as_bytes()));
+    match label {
+        Some(enc) => enc.decode_without_bom_handling(bytes).0,
+        None => String::from_utf8_lossy(bytes),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +130,15 @@ mod tests {
             e[0].inner(x).len(),
             x.find("</a:root>").unwrap() - x.find("<item").unwrap()
         );
+    }
+
+    #[test]
+    fn decode_honours_declaration_and_bom() {
+        let (latin1, _, _) = encoding_rs::WINDOWS_1252
+            .encode("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>Café</a>");
+        assert!(decode(&latin1).contains("<a>Café</a>"));
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend("<a>é</a>".as_bytes());
+        assert_eq!(decode(&bom), "<a>é</a>");
     }
 }

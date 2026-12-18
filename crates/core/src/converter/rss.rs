@@ -9,7 +9,7 @@ pub(crate) fn convert(
     data: &[u8],
     opts: &ConvertOptions,
 ) -> Result<(String, Option<String>), ConvertError> {
-    let text = String::from_utf8_lossy(data);
+    let text = super::xml::decode(data);
     let xml: &str = &text;
     let el = elements(xml).map_err(|e| ConvertError::InvalidDocument(format!("feed: {e}")))?;
     // Children of each element, built once so every lookup below is linear.
@@ -159,6 +159,16 @@ mod tests {
         let html =
             md(r#"<content type="html">&lt;p&gt;Hi &lt;b&gt;there&lt;/b&gt;&lt;/p&gt;</content>"#);
         assert!(html.contains("Hi **there**"), "{html}");
+    }
+
+    #[test]
+    fn latin1_feed_keeps_accents() {
+        let xml = r#"<?xml version="1.0" encoding="ISO-8859-1"?>
+<rss version="2.0"><channel><title>Café</title><item><title>Résumé</title><description>Déjà vu</description></item></channel></rss>"#;
+        let (bytes, _, _) = encoding_rs::WINDOWS_1252.encode(xml);
+        let (md, title) = convert(&bytes, &ConvertOptions::default()).unwrap();
+        assert_eq!(title.as_deref(), Some("Café"));
+        assert!(md.contains("## Résumé") && md.contains("Déjà vu"), "{md}");
     }
 
     #[test]

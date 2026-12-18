@@ -64,7 +64,10 @@ impl Converter for NativeBackend {
                         .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
                         .unwrap_or_default(),
                 };
-                let text = String::from_utf8_lossy(input);
+                let text = match format {
+                    Format::Xml => super::xml::decode(input),
+                    _ => String::from_utf8_lossy(input),
+                };
                 (super::code::fence(&text, &ext), None, Vec::new())
             }
             _ => office_and_text(input, format, format.extension(), opts)?,

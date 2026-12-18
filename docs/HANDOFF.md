@@ -272,3 +272,8 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 | 1 | HTML-only MSG body lost (non-UTF-8) | `decode_html`: UTF-8 if valid, else `<meta charset>`, else message code page; conversion errors → warning. Test. |
 | 2 | Feed conversion cubic | Child index (`kids`) built once; all child/link/body lookups use it. Test: 20,000 entries < 10 s (≈ instant). |
 | 3 | Atom `type="text"` parsed as HTML | Atom `content`/`summary`: `text` (default) literal, `html` escaped HTML, `xhtml` markup; RSS bodies stay HTML. Tests for all three. |
+
+### T7.5 round 4 (fix for Codex REVIEW round 3)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Non-UTF-8 feeds lose characters | `xml::decode`: BOM → valid UTF-8 → `<?xml encoding="…"?>` label (encoding_rs) → lossy. Used for feeds and plain XML. Tests: ISO-8859-1 feed keeps `Café`/`Résumé`/`Déjà vu`; BOM handling. |
