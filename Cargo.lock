@@ -640,6 +640,7 @@ dependencies = [
  "clap",
  "docdrop-core",
  "notify-debouncer-mini",
+ "serde_json",
  "tempfile",
  "walkdir",
 ]

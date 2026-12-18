@@ -171,3 +171,14 @@ archives (binary + `models/`) into a **draft** release; a human publishes it. Bu
   and small; users install `tesseract` + language packs themselves.
 - Executable search adds `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin` (and Tesseract's
   Windows folder) because GUI apps get a minimal PATH. Also fixes finding `markitdown` from the app.
+
+---
+
+## ADR-011 — MCP server without `rmcp` (T6.1)
+**Status:** Accepted
+
+The stdio MCP transport is newline-delimited JSON-RPC; DocDrop needs only `initialize`, `ping`,
+`tools/list` and one `tools/call` tool. A ~150-line synchronous implementation with `serde_json`
+(already in the tree) avoids `rmcp` + `tokio` and keeps the binary small. Local paths and `file://`
+URIs only — `http(s)`/`data:` URIs are refused (no network at runtime). Revisit if we need
+resources, prompts, progress notifications or the HTTP transport.

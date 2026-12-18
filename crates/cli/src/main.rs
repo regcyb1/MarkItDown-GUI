@@ -1,5 +1,6 @@
 //! `docdrop` command-line tool.
 
+mod mcp;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -62,6 +63,15 @@ enum Command {
         #[arg(long, value_name = "LANGS")]
         ocr_lang: Option<String>,
     },
+    /// Run as an MCP server (stdio) so AI apps can convert local documents.
+    Mcp {
+        /// Don't read text inside images and scanned PDF pages (faster).
+        #[arg(long)]
+        no_ocr: bool,
+        /// OCR languages for non-Latin text, as Tesseract codes (e.g. nep, hin+eng). Needs Tesseract.
+        #[arg(long, value_name = "LANGS")]
+        ocr_lang: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -98,6 +108,9 @@ fn main() -> ExitCode {
             ocr_lang,
         }) => {
             watch::run(&dir, output.as_deref(), options(backend, no_ocr, ocr_lang)).map(|()| true)
+        }
+        Some(Command::Mcp { no_ocr, ocr_lang }) => {
+            mcp::run(options(Backend::Auto, no_ocr, ocr_lang)).map(|()| true)
         }
         None => run(cli),
     };

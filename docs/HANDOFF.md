@@ -282,3 +282,24 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 | # | Finding | Fix |
 |---|---|---|
 | 1 | Generic RDF/XML treated as RSS | `rdf` root is a feed only if it declares `http://purl.org/rss/1.0/`; otherwise XML. Tests: generic RDF → Xml, RSS 1.0 → Rss. |
+
+---
+
+**Task:** T6.1 MCP server   **Branch:** task/T6.1-mcp (on top of T7.5)   **Round:** 1
+
+- `crates/cli/src/mcp.rs`: `docdrop mcp [--no-ocr] [--ocr-lang L]`; methods initialize (echoes client
+  protocol version), ping, tools/list, tools/call; notifications get no reply; parse error -32700, unknown
+  method -32601; tool errors returned as `isError: true` text. Blank results are errors (T7.11 rule);
+  warnings appended as an HTML comment.
+- Tests: unit (URIs, protocol), integration `mcp_server_converts_a_file` (real stdio round-trip).
+- README section for Claude Code / Claude Desktop.
+
+### T6.1 round 2 (fixes for REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | UNC / network paths reachable | `check_local`: refuses `\\…`, `//…`, `\\?\UNC\…`, `/net/…`, non-Disk Windows prefixes, relative paths. |
+| 2 | `file://` on Windows; remote hosts | Host must be empty/`localhost`; `/C:/…` → `C:/…`. |
+| 3 | Bad UTF-8 line killed server | Lines read as bytes; bad line → -32700, loop continues (integration test). |
+| 4 | Any protocol version echoed | Echo only supported versions, else newest. |
+| 5 | JSON-RPC gaps | Non-object → -32600; id without method → -32600; unknown tool → -32602. |
+| 6 | Huge output; relative paths | Output capped at 1,000,000 chars with a note; relative paths refused. |
