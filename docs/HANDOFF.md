@@ -33,6 +33,16 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 - Auto + format native can't do + python missing → `UnsupportedFormat` with install hint (not `BackendUnavailable`, since user didn't ask for python).
 - OLE files are Xls only with `.xls` ext or a Workbook/Book stream; `.doc`/`.ppt` → Unknown (python).
 
+## Replies to review findings (round 2+)
+| Finding | Action |
+|---|---|
+| R1-1 prefixed ZIP bypass | Fixed. `limits::validate` runs archive checks on anything `ZipArchive` can open (any offset), not only detected OOXML. Tests: `limits::prefixed_zip_still_checked`, `router::prefixed_docx_through_python_is_still_zip_checked`. |
+| R1-2 timeout vs pipe drain | Fixed. Readers send over channels; `recv_timeout` uses the same deadline. Test: `timeout_kills_descendant_holding_pipes`. |
+| R1-3 backends bypass limits | Fixed. Both backends call `limits::validate` first; router no longer duplicates it. Tests: `native::direct_call_enforces_zip_limits`, `python::direct_call_enforces_limits`. |
+| R1-4 overflow at u64::MAX | Fixed with saturating arithmetic. Test: `max_limit_does_not_overflow`. |
+| R2-1 descendants/reader threads leak on timeout | Fixed on Unix: child spawned with `process_group(0)`; timeout SIGKILLs the whole group (`libc::kill(-pid)`), so pipes close and reader threads end. Test asserts the descendant PID is gone (verified it fails without the group kill). Windows: direct child only, documented `shortcut:` (needs Job Object). New dep: `libc` (unix only, already transitive). |
+| R2-2 `Instant + u64::MAX` panic | Fixed: `checked_add`; `None` = no deadline (`recv_timeout(Duration::MAX)` falls back to blocking `recv`). Test: `max_timeout_does_not_overflow`. |
+
 ## Known gaps / follow-up tasks added to TASKS.md
 - Timeout/argv tests are unix-only (Windows CI covers missing-program path only).
 - Added T1.7: nested archives (zip inside zip) are only bounded by the outer limits; MarkItDown's ZIP converter recurses.
