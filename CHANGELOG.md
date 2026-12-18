@@ -12,7 +12,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Whole-page OCR for PDF pages without usable text; optional Tesseract (`--ocr-lang nep`) for
   non-Latin scripts.
 
-- PDF: ruled tables become Markdown tables.
 - `docdrop mcp`: MCP server (stdio) with a `convert_to_markdown` tool for AI apps; local files only.
 
 ### Fixed
