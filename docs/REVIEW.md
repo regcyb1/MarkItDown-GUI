@@ -2,32 +2,35 @@
 
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
-**Task:** T7.6 PDF tables (rescoped: pin table extraction + regression fixture/test)
+**Task:** T7.14 Parallel page OCR
 **Round:** 2
 **Verdict:** APPROVE
 
 ## Checks run
 
-Reviewed `git show HEAD` (bb8e261) against the round 1 findings.
+Reviewed `git diff main...HEAD` through `ca52244` and the round-2 HANDOFF. All Cargo checks used `CARGO_NET_OFFLINE=true`.
 
 | Check | Result |
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
-| `cargo test --workspace` | PASS: 12 CLI, 69 core unit, 6 parity, 8 doc tests |
+| `cargo test --workspace` | ENVIRONMENT-BLOCKED: two macOS watcher tests could not start (`watcher did not start: Disconnected`). Direct CLI reproduction reports `Failed to start watching`. Unsandboxed retry was rejected: `approval request failed`. |
+| Workspace tests excluding `watch_converts_new_file` and `watch_skips_blank_results` | PASS: 2 CLI unit, 10 CLI integration, 83 core unit, 6 parity, 8 doc tests. Model-dependent tests can skip in this run. |
+| `parallel_page_ocr_keeps_page_order`, with local OCR models explicitly supplied | PASS; OCR executed |
+| Isolated pool checks using the unchanged helper | PASS: producer error/panic cleanup and 20 panicking jobs. Removing the per-job panic guard reproduces the deadlock under a 3-second timeout. |
 
-Round 1 behaviour checks still stand, because this round changes only a comment, one test assertion, a test-file reorder and docs. Those checks were: no regressions on the five existing PDF fixtures, no false positives on the synthetic prose/list/callout PDFs, and no slowdown.
+No `app/` changes; app checks are not applicable.
 
 ## Previous findings verified
 
-| Round 1 finding | Result |
-|---|---|
-| 1 BLOCKING: no-op change described as a feature | FIXED. The comment now says the line pins pdf_oxide's default against upgrades, and the HANDOFF round-2 note says the same |
-| 2 BLOCKING: borderless premise unproven | FIXED by rescope. T7.6 now reads "pinned on; ruled/zebra/simple borderless → Markdown tables; regression fixture + test". Messy real-world tables are filed as T7.13 (public, non-reportlab PDFs) |
-| 3 Doc comment attached to the wrong const | FIXED. `UPSTREAM_WRONG` and `FLOORS` each have their own comment |
-| 4 Test should assert the title | FIXED. The test now asserts `md.contains("Harvest Table")` |
+- Worker panics become page errors without killing the worker or poisoning the receiver lock; the bounded queue continues draining.
+- The model-independent pool regression passes, covering sorted results, a pre-failed job, and repeated worker panics.
+- HANDOFF now accounts for `2 × workers + 1` drawn RGB pages.
 
-## Remaining notes (non-blocking)
+## Findings
 
-1. **CHANGELOG wording.** "PDF: ruled tables become Markdown tables" sits under `[Unreleased]`, but `CHANGELOG.md` already lists `[0.1.0] - 2026-12-18` as "First public release" with native PDF. pdf_oxide's table extraction was on by default there, so the behaviour isn't new since 0.1.0. The Builder argues 0.1.0 is not actually released (there is no local `v0.1.0` tag). If that's true, the entry is harmless. If 0.1.0 is out, move the line into 0.1.0's notes or drop it. Also, a stray blank line splits the `### Added` list under `[Unreleased]`.
-2. **Process.** T7.6 was ticked `[x]` in TASKS.md before this APPROVE. The definition of done puts the tick after approval. Harmless now.
+No new BLOCKING findings. Ordered rendering, bounded submission, page output ordering, OCR limits, and existing error handling are preserved. No new prohibited `unwrap()`/`expect()`/`panic!` in non-test core code, security regression, or scope creep found. Speed measurements are reported in HANDOFF; not independently benchmarked here.
+
+## Suggestions
+
+- **SUGGESTION:** The ordering test uses sleeps to encourage out-of-order completion. Explicit synchronization would guarantee that ordering regardless of scheduler timing; the panic regression itself does not depend on timing.

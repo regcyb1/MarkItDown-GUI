@@ -93,7 +93,7 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [x] **T7.4 OCR** — text from scanned PDFs, images, and pictures inside DOCX/PPTX/XLSX in Rust (`ocrs`, ADR-008).
 - [x] **T7.5 More native formats** — EPUB, ZIP, Outlook .msg, RSS/Atom, ipynb, XML, code. Legacy .doc/.ppt stay on Python (no maintained Rust crate).
 - [ ] **T7.13 Real-world PDF tables** — collect public (non-reportlab) PDFs with borderless/multi-line-cell tables; measure and improve detection.
-- [r] **T7.14 Parallel page OCR** — scanned PDFs: draw pages in order, OCR them on a small worker pool (bounded queue); same output, faster.
+- [x] **T7.14 Parallel page OCR** — scanned PDFs: draw pages in order, OCR them on a small worker pool (bounded queue); same output, faster.
 - [ ] **T7.7 Native resource guard** — native has no timeout; a hostile PDF (stream bombs) could use lots of CPU/RAM. Run native in a worker with a deadline, or cap decoded stream size.
 - [ ] **T7.8 Binary size** — release CLI grew 4.5 → 13.6 MB with `pdf_oxide`; release .app is 39 MB incl. 12 MB OCR models (SPEC target < 20 MB installer); try `lto`, `strip`, `opt-level = "s"`, `codegen-units = 1`.
 - [x] **T7.6 PDF tables** — table extraction pinned on; ruled/zebra/simple borderless tables → Markdown tables; regression fixture + test.
