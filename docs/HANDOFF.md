@@ -330,3 +330,23 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 ### T7.8 round 1 review notes applied
 - Baseline note added above; installer-size follow-up filed as T7.15. Release backtraces show addresses only
   (`strip = true`); switch to `strip = "debuginfo"` if readable backtraces are needed later.
+
+**Task:** T7.14 Parallel page OCR   **Branch:** task/T7.14-parallel-ocr   **Round:** 1
+
+- `pdf.rs::pages`: the main thread still extracts text and draws pages in order; pages that need whole-page
+  OCR go through a bounded `sync_channel` (capacity = workers) to `ocr_workers()` scoped threads
+  (cores/4, clamped 1..3). Results are re-sorted by page and applied after the loop; junk filtering moved
+  after OCR (same rules). Per-image OCR on text pages stays sequential.
+- Measured (release, M-series 10 cores): 12-page scan 5.55 s → 3.57 s; 151-page Devanagari PDF 110 s → 88 s
+  (CPU-bound: ocrs already uses ~3.5 cores per page; 3 workers was slower).
+- Memory: up to `2 × workers + 1` drawn RGB pages (queued + being read + the one being drawn), each ≤ 16 MP, plus
+  transient render/OCR buffers.
+- Test: `parallel_page_ocr_keeps_page_order` (new 4-page fixture `pdf/scanned_pages.pdf`, needs models).
+- Panics in a worker propagate through `thread::scope` to the existing `catch_unwind`.
+
+### T7.14 round 2 (fixes for Codex REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Worker panic could deadlock the producer | Pool moved into `with_workers`; each job runs in `catch_unwind` → "OCR crashed on this page" error, so workers never die and the queue drains. A failed send is recorded as an error, never blocks. |
+| 2 | Deterministic concurrency test | `worker_pool_keeps_order_and_survives_panics`: 3 workers, reverse completion order, a panicking job, a pre-failed job → exact sorted results; 1 always-panicking worker × 20 jobs does not hang. No models needed. |
+| 3 | Memory description | HANDOFF corrected to `2 × workers + 1` pages. |

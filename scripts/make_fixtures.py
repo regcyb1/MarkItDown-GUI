@@ -149,6 +149,14 @@ def scans():
         c.drawImage(str(OUT / "png" / "scan.png"), 50, 500, width=500, height=150)
         c.showPage()
     c.save()
+    c = canvas.Canvas(str(OUT / "pdf" / "scanned_pages.pdf"), pagesize=A4)  # 4 different pages
+    from reportlab.lib.utils import ImageReader
+    for word in ["Alpha page", "Bravo page", "Charlie page", "Delta page"]:
+        page = Image.new("RGB", (1000, 150), "white")
+        ImageDraw.Draw(page).text((40, 50), word, fill="black", font=font)
+        c.drawImage(ImageReader(page), 50, 500, width=500, height=75)
+        c.showPage()
+    c.save()
     c = canvas.Canvas(str(OUT / "pdf" / "mixed.pdf"), pagesize=A4)    # text + image
     c.setFont("Helvetica", 14)
     c.drawString(72, 780, "Real text heading line")

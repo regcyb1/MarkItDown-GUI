@@ -94,6 +94,7 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [x] **T7.5 More native formats** — EPUB, ZIP, Outlook .msg, RSS/Atom, ipynb, XML, code. Legacy .doc/.ppt stay on Python (no maintained Rust crate).
 - [ ] **T7.13 Real-world PDF tables** — collect public (non-reportlab) PDFs with borderless/multi-line-cell tables; measure and improve detection.
 - [ ] **T7.15 Installer size** — measure .app/.dmg/.msi; SPEC target < 20 MB; options: compress or download OCR models on first use.
+- [x] **T7.14 Parallel page OCR** — scanned PDFs: draw pages in order, OCR them on a small worker pool (bounded queue); same output, faster.
 - [ ] **T7.7 Native resource guard** — native has no timeout; a hostile PDF (stream bombs) could use lots of CPU/RAM. Run native in a worker with a deadline, or cap decoded stream size.
 - [x] **T7.8 Binary size** — release profile: thin LTO, codegen-units=1, strip; release CLI 25.6 → 17.5 MB.
 - [x] **T7.6 PDF tables** — table extraction pinned on; ruled/zebra/simple borderless tables → Markdown tables; regression fixture + test.

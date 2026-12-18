@@ -15,6 +15,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - Release builds are about a third smaller (thin LTO, one codegen unit, stripped symbols).
+- Scanned PDFs are read faster: pages are OCR'd in parallel (≈1.5× on a 10-core Mac).
 
 ### Fixed
 - Never writes an empty `.md`; explains why a file produced no text.

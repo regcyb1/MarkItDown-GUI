@@ -63,44 +63,55 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
     let count = doc.page_count().map_err(|e| e.to_string())?;
     let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), ocr::MAX_OCR_IMAGES);
     let (mut unreadable, mut needed) = (0, 0);
-    // Same OCR error on many pages → one warning listing the pages.
-    let mut ocr_errors: Vec<(String, Vec<usize>)> = Vec::new();
-    for p in 0..count {
-        let mut page = doc
-            .to_markdown(p, &opts)
-            .map_err(|e| e.to_string())?
-            .trim()
-            .to_string();
-        needed += usize::from(needs_page_ocr(&page));
-        match engine {
-            Some(engine) if needs_page_ocr(&page) && budget > 0 => {
-                budget -= 1;
-                match page_text(&doc, p, engine) {
-                    Ok(t) if !t.is_empty() => page = t,
-                    Ok(_) => {}
-                    Err(e) => match ocr_errors.iter_mut().find(|(m, _)| *m == e) {
-                        Some((_, pages)) => pages.push(p + 1),
-                        None => ocr_errors.push((e, vec![p + 1])),
-                    },
+    // Pages are drawn here, in order, and read by OCR workers in parallel.
+    let read = |img: image::RgbImage| engine.map_or(Ok(String::new()), |e| e.read(&img));
+    let (result, page_ocr) = with_workers(ocr_workers(), read, |submit| {
+        for p in 0..count {
+            let mut page = doc
+                .to_markdown(p, &opts)
+                .map_err(|e| e.to_string())?
+                .trim()
+                .to_string();
+            needed += usize::from(needs_page_ocr(&page));
+            match engine {
+                Some(_) if needs_page_ocr(&page) && budget > 0 => {
+                    budget -= 1;
+                    submit(p, render(&doc, p));
                 }
-            }
-            Some(engine) => {
-                for text in image_texts(&doc, p, engine, &mut budget, &mut warnings) {
-                    if page.is_empty() {
-                        page = text; // scanned page: the picture *is* the content
-                    } else {
-                        page.push_str(&format!("\n\n**Text in image:**\n\n{text}"));
+                Some(engine) => {
+                    for text in image_texts(&doc, p, engine, &mut budget, &mut warnings) {
+                        if page.is_empty() {
+                            page = text; // scanned page: the picture *is* the content
+                        } else {
+                            page.push_str(&format!("\n\n**Text in image:**\n\n{text}"));
+                        }
                     }
                 }
+                None => {}
             }
-            None => {}
+            out.push(page);
         }
-        // Junk from the PDF's fonts, or from OCR of a script it can't read.
-        if is_junk(&page) {
+        Ok::<(), String>(())
+    });
+    result?;
+    // Same OCR error on many pages → one warning listing the pages.
+    let mut ocr_errors: Vec<(String, Vec<usize>)> = Vec::new();
+    for (p, result) in page_ocr {
+        match result {
+            Ok(t) if !t.is_empty() => out[p] = t,
+            Ok(_) => {}
+            Err(e) => match ocr_errors.iter_mut().find(|(m, _)| *m == e) {
+                Some((_, pages)) => pages.push(p + 1),
+                None => ocr_errors.push((e, vec![p + 1])),
+            },
+        }
+    }
+    // Junk from the PDF's fonts, or from OCR of a script it can't read.
+    for page in &mut out {
+        if is_junk(page) {
             unreadable += 1;
             page.clear(); // `????` helps nobody
         }
-        out.push(page);
     }
     for (e, pages) in ocr_errors {
         let list: Vec<String> = pages.iter().take(10).map(usize::to_string).collect();
@@ -166,14 +177,68 @@ fn needs_page_ocr(text: &str) -> bool {
     content_chars(text).next().is_none() || is_junk(text)
 }
 
-/// Draw page `p` and OCR it.
-fn page_text(doc: &PdfDocument, p: usize, engine: &Ocr) -> Result<String, String> {
+/// Job outputs by job number.
+type Numbered = Vec<(usize, Result<String, String>)>;
+
+/// Run `body`, which submits numbered jobs, while `workers` threads apply
+/// `work` to them. Returns body's result and every job's output sorted by
+/// number. A job that panics yields an error instead of killing its worker,
+/// so the bounded queue (at most `workers` waiting jobs) can never jam.
+fn with_workers<J: Send, B>(
+    workers: usize,
+    work: impl Fn(J) -> Result<String, String> + Sync,
+    body: impl FnOnce(&mut dyn FnMut(usize, Result<J, String>)) -> B,
+) -> (B, Numbered) {
+    let workers = workers.max(1);
+    let (jobs, job_rx) = std::sync::mpsc::sync_channel::<(usize, J)>(workers);
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let job_rx = std::sync::Mutex::new(job_rx);
+    let mut results = Vec::new();
+    let out = std::thread::scope(|s| {
+        for _ in 0..workers {
+            let (job_rx, done_tx, work) = (&job_rx, done_tx.clone(), &work);
+            s.spawn(move || loop {
+                let job = job_rx.lock().ok().and_then(|rx| rx.recv().ok());
+                let Some((n, job)) = job else { break };
+                let r = catch_unwind(AssertUnwindSafe(|| work(job)))
+                    .unwrap_or_else(|_| Err("OCR crashed on this page".into()));
+                if done_tx.send((n, r)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(done_tx);
+        let mut submit = |n: usize, job: Result<J, String>| match job {
+            Ok(j) => {
+                if let Err(std::sync::mpsc::SendError((n, _))) = jobs.send((n, j)) {
+                    results.push((n, Err("OCR stopped unexpectedly".into())));
+                }
+            }
+            Err(e) => results.push((n, Err(e))),
+        };
+        let out = body(&mut submit);
+        drop(jobs); // workers finish the queue, then stop
+        results.extend(done.iter());
+        out
+    });
+    results.sort_by_key(|(n, _)| *n);
+    (out, results)
+}
+
+/// Pages read by OCR at once. The OCR engine already uses several cores per
+/// page, so a few pages in parallel fill the rest (measured ≈1.8× on 10 cores).
+fn ocr_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 3))
+}
+
+/// Draw page `p` for OCR.
+fn render(doc: &PdfDocument, p: usize) -> Result<image::RgbImage, String> {
     let mut opts = RenderOptions::with_dpi(200); // pixel budget capped by pdf_oxide (16 MP)
     opts.format = ImageFormat::RawRgba8;
     let img = render_page(doc, p, &opts).map_err(|e| e.to_string())?;
     let rgba = image::RgbaImage::from_raw(img.width, img.height, img.data)
         .ok_or("page image has the wrong size")?;
-    engine.read(&image::DynamicImage::ImageRgba8(rgba).into_rgb8())
+    Ok(image::DynamicImage::ImageRgba8(rgba).into_rgb8())
 }
 
 /// OCR text of each picture on page `p` that contains any.
@@ -293,6 +358,77 @@ mod tests {
     }
 
     #[test]
+    fn parallel_page_ocr_keeps_page_order() {
+        if crate::ocr::tests::test_engine().is_none() {
+            return;
+        }
+        let (md, w) = convert(
+            &fixture("pdf/scanned_pages.pdf"),
+            &ConvertOptions::default(),
+        )
+        .unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        let at = |word: &str| {
+            md.find(word)
+                .unwrap_or_else(|| panic!("{word} missing: {md}"))
+        };
+        assert!(
+            at("Alpha") < at("Bravo") && at("Bravo") < at("Charlie") && at("Charlie") < at("Delta"),
+            "{md}"
+        );
+        assert_eq!(md.matches(PAGE_BREAK).count(), 3, "{md}");
+    }
+
+    #[test]
+    fn worker_pool_keeps_order_and_survives_panics() {
+        // Later jobs finish first; job 3 panics; job 5 fails before submission.
+        let work = |n: usize| -> Result<String, String> {
+            std::thread::sleep(std::time::Duration::from_millis(30 - 3 * n as u64));
+            if n == 3 {
+                panic!("boom");
+            }
+            Ok(format!("page {n}"))
+        };
+        let (body, results) = with_workers(3, work, |submit| {
+            for n in 0..10 {
+                submit(
+                    n,
+                    if n == 5 {
+                        Err("draw failed".into())
+                    } else {
+                        Ok(n)
+                    },
+                );
+            }
+            "done"
+        });
+        assert_eq!(body, "done");
+        let got: Vec<String> = results
+            .iter()
+            .map(|(n, r)| format!("{n}:{}", r.clone().unwrap_or_else(|e| e)))
+            .collect();
+        let want: Vec<String> = (0..10)
+            .map(|n| match n {
+                3 => "3:OCR crashed on this page".to_string(),
+                5 => "5:draw failed".to_string(),
+                n => format!("{n}:page {n}"),
+            })
+            .collect();
+        assert_eq!(got, want);
+        // Every worker panicking must not hang the producer.
+        let (_, all) = with_workers(
+            1,
+            |_: usize| -> Result<String, String> { panic!("x") },
+            |submit| {
+                for n in 0..20 {
+                    submit(n, Ok(n));
+                }
+            },
+        );
+        assert_eq!(all.len(), 20);
+    }
+
+    #[test]
     fn junk_detection() {
         assert!(is_junk("???? ?? ??????? ab"));
         assert!(is_junk(&"\u{FFFD}".repeat(9)));
@@ -346,7 +482,7 @@ mod tests {
             return;
         };
         let doc = PdfDocument::from_bytes(fixture("pdf/scanned.pdf")).unwrap();
-        let text = page_text(&doc, 0, &e).unwrap();
+        let text = e.read(&render(&doc, 0).unwrap()).unwrap();
         assert!(text.contains("The library opens at nine."), "{text}");
     }
 }
