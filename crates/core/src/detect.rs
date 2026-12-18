@@ -99,8 +99,15 @@ fn xml_kind(bytes: &[u8]) -> Format {
         match reader.read_event() {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let root = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                // RDF is a feed (RSS 1.0) only when it declares the RSS 1.0 namespace.
+                let rss1 = || {
+                    e.attributes()
+                        .flatten()
+                        .any(|a| a.value.as_ref() == b"http://purl.org/rss/1.0/")
+                };
                 return match root.as_str() {
-                    "rss" | "rdf" | "feed" => Format::Rss,
+                    "rss" | "feed" => Format::Rss,
+                    "rdf" if rss1() => Format::Rss,
                     _ => Format::Xml,
                 };
             }
@@ -277,5 +284,9 @@ mod tests {
             Format::Rss
         );
         assert_eq!(detect_format(b"<settings/>", Some("xml")), Format::Xml);
+        let rdf = br#"<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:title>KEEP</dc:title></rdf:Description></rdf:RDF>"#;
+        assert_eq!(detect_format(rdf, Some("xml")), Format::Xml, "generic RDF");
+        let rss1 = br#"<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/"><channel><title>T</title></channel></rdf:RDF>"#;
+        assert_eq!(detect_format(rss1, None), Format::Rss, "RSS 1.0");
     }
 }

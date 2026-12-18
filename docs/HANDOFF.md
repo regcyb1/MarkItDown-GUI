@@ -277,3 +277,8 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 | # | Finding | Fix |
 |---|---|---|
 | 1 | Non-UTF-8 feeds lose characters | `xml::decode`: BOM → valid UTF-8 → `<?xml encoding="…"?>` label (encoding_rs) → lossy. Used for feeds and plain XML. Tests: ISO-8859-1 feed keeps `Café`/`Résumé`/`Déjà vu`; BOM handling. |
+
+### T7.5 round 5 (fix for Codex REVIEW round 4)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Generic RDF/XML treated as RSS | `rdf` root is a feed only if it declares `http://purl.org/rss/1.0/`; otherwise XML. Tests: generic RDF → Xml, RSS 1.0 → Rss. |
