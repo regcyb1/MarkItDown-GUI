@@ -138,13 +138,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
 /// Most distinct images OCR'd per document (PDF pages or Office pictures).
 pub(crate) const MAX_OCR_IMAGES: usize = 300;
 
+/// Text of one picture (`None` = no text), or why it couldn't be read.
+type OcrOutcome = Result<Option<String>, String>;
+
 /// OCR for pictures inside DOCX/PPTX/XLSX: anytomd puts the text in the image's
 /// alt text. anytomd calls this once per *placement*, so results are cached by
 /// image bytes and at most [`MAX_OCR_IMAGES`] distinct images are read.
 pub(crate) struct OcrDescriber {
     /// `Err` = OCR wanted but unavailable (reported once by the caller).
     engine: Result<Arc<OcrEngine>, String>,
-    done: Mutex<HashMap<(usize, u64), Option<String>>>,
+    done: Mutex<HashMap<(usize, u64), OcrOutcome>>,
 }
 
 /// Marker for "no text in this picture": those warnings are dropped, not shown.
@@ -162,7 +165,7 @@ impl OcrDescriber {
         }
     }
 
-    fn text_for(&self, bytes: &[u8]) -> Result<Option<String>, String> {
+    fn text_for(&self, bytes: &[u8]) -> OcrOutcome {
         let engine = self
             .engine
             .as_ref()
@@ -179,15 +182,17 @@ impl OcrDescriber {
                 .map_err(|_| "OCR state poisoned".to_string())
         };
         if let Some(hit) = lock()?.get(&key) {
-            return Ok(hit.clone());
+            return hit.clone();
         }
         if lock()?.len() >= MAX_OCR_IMAGES {
             return Err(OVER_BUDGET.into());
         }
-        let text = read_text(engine, &decode(bytes)?)?;
-        let text = (!text.is_empty()).then(|| text.replace('\n', " "));
-        lock()?.insert(key, text.clone());
-        Ok(text)
+        // Failures are remembered too, so each picture is decoded at most once.
+        let result = decode(bytes)
+            .and_then(|img| read_text(engine, &img))
+            .map(|t| (!t.is_empty()).then(|| t.replace('\n', " ")));
+        lock()?.insert(key, result.clone());
+        result
     }
 }
 
@@ -274,11 +279,14 @@ pub(crate) mod tests {
         d.done
             .lock()
             .unwrap()
-            .extend((0..MAX_OCR_IMAGES).map(|i| ((0, i as u64), None)));
+            .extend((0..MAX_OCR_IMAGES).map(|i| ((0, i as u64), Ok(None))));
         let mut other = scan.clone();
         other.push(0);
         assert_eq!(d.text_for(&other).unwrap_err(), OVER_BUDGET);
         assert!(d.text_for(&scan).unwrap().is_some());
+        let bad = OcrDescriber::new(d.engine.clone());
+        assert!(bad.text_for(b"not an image").is_err());
+        assert_eq!(bad.done.lock().unwrap().len(), 1, "failure cached");
         let off = OcrDescriber::new(Err("broken model".into()));
         assert_eq!(
             off.text_for(&scan).unwrap_err(),
