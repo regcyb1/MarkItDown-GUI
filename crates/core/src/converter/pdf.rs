@@ -27,23 +27,32 @@ pub(crate) fn convert(
         Err(w) => (None, Some(w)),
     };
     // A malformed PDF must never take the app down: turn a parser panic into an error.
-    let (markdown, mut warnings) =
+    let (markdown, mut warnings, needed) =
         match catch_unwind(AssertUnwindSafe(|| pages(data, engine.as_ref()))) {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => return Err(failed(e)),
             Err(_) => return Err(failed("the PDF reader crashed on this file".into())),
         };
     if markdown.trim().is_empty() {
-        warnings.push(match (&engine, ocr_problem) {
+        warnings.push(match (&engine, &ocr_problem) {
             (Some(_), _) => "No text found, even with OCR.".into(),
             (None, Some(problem)) => format!("No text found. The PDF may be scanned. {problem}"),
             (None, None) => "No text found. The PDF may be scanned; turn on OCR to read it.".into(),
         });
+    } else if needed > 0 && engine.is_none() {
+        // Some pages had no usable text and could not be OCR'd: say why.
+        warnings.push(match ocr_problem {
+            Some(problem) => format!("{needed} page(s) without text were not read. {problem}"),
+            None => format!("{needed} page(s) have no text; turn on OCR to read them."),
+        });
     }
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone())); // one line per distinct problem
     Ok((markdown, warnings))
 }
 
-fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>), String> {
+/// Markdown, warnings, and how many pages needed whole-page OCR.
+fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usize), String> {
     let doc = PdfDocument::from_bytes(data.to_vec()).map_err(|e| e.to_string())?;
     let opts = pdf_oxide::converters::ConversionOptions {
         detect_headings: true,
@@ -51,13 +60,14 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>), Str
     };
     let count = doc.page_count().map_err(|e| e.to_string())?;
     let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), ocr::MAX_OCR_IMAGES);
-    let mut unreadable = 0;
+    let (mut unreadable, mut needed) = (0, 0);
     for p in 0..count {
         let mut page = doc
             .to_markdown(p, &opts)
             .map_err(|e| e.to_string())?
             .trim()
             .to_string();
+        needed += usize::from(needs_page_ocr(&page));
         match engine {
             Some(engine) if needs_page_ocr(&page) && budget > 0 => {
                 budget -= 1;
@@ -98,7 +108,13 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>), Str
             ocr::MAX_OCR_IMAGES
         ));
     }
-    Ok((out.join(PAGE_BREAK), warnings))
+    // All pages blank → "" (not a string of page breaks), so callers see "no text".
+    let markdown = if out.iter().all(String::is_empty) {
+        String::new()
+    } else {
+        out.join(PAGE_BREAK)
+    };
+    Ok((markdown, warnings, needed))
 }
 
 /// Visible characters, ignoring Markdown punctuation.
@@ -108,20 +124,34 @@ fn content_chars(text: &str) -> impl Iterator<Item = char> + '_ {
 }
 
 /// Mostly replacement marks: the PDF's fonts don't say which letters they draw.
+/// `?` counts only in runs of 3+, so real questions ("Q? A?") are not junk.
 fn is_junk(text: &str) -> bool {
-    let (mut n, mut bad) = (0usize, 0usize);
+    let (mut n, mut bad, mut run) = (0usize, 0usize, 0usize);
+    let end_run = |run: &mut usize, bad: &mut usize| {
+        if *run >= 3 {
+            *bad += *run;
+        }
+        *run = 0;
+    };
     for c in content_chars(text) {
         n += 1;
-        if matches!(c, '?' | '\u{FFFD}' | '\u{E000}'..='\u{F8FF}') || c.is_control() {
+        if c == '?' {
+            run += 1;
+            continue;
+        }
+        end_run(&mut run, &mut bad);
+        if matches!(c, '\u{FFFD}' | '\u{E000}'..='\u{F8FF}') || c.is_control() {
             bad += 1;
         }
     }
-    n > 0 && bad * 4 > n
+    end_run(&mut run, &mut bad);
+    bad >= 8 && bad * 4 > n
 }
 
-/// Read the whole page with OCR: (almost) no text, or junk text.
+/// Read the whole page with OCR: no text at all, or junk text. Short real
+/// pages keep their own text (their pictures are still read).
 fn needs_page_ocr(text: &str) -> bool {
-    content_chars(text).take(16).count() < 16 || is_junk(text)
+    content_chars(text).next().is_none() || is_junk(text)
 }
 
 /// Draw page `p` and OCR it.
@@ -243,13 +273,39 @@ mod tests {
     #[test]
     fn junk_detection() {
         assert!(is_junk("???? ?? ??????? ab"));
-        assert!(is_junk("\u{FFFD}\u{FFFD}\u{FFFD}x"));
+        assert!(is_junk(&"\u{FFFD}".repeat(9)));
         assert!(!is_junk("# Real heading\n\nWhat? Yes."));
+        assert!(!is_junk("Q? A?"));
+        assert!(!is_junk("???"), "too few to judge");
         assert!(!is_junk(""));
         assert!(needs_page_ocr(""));
-        assert!(needs_page_ocr("- 12"));
+        assert!(needs_page_ocr("---"));
+        assert!(
+            !needs_page_ocr("# Appendix A"),
+            "short real page keeps its text"
+        );
         assert!(needs_page_ocr("??????????????????????????"));
-        assert!(!needs_page_ocr("A normal page with plenty of text."));
+    }
+
+    #[test]
+    fn multi_page_blank_pdf_reports_ocr_problem() {
+        // Two image-only pages; OCR asked for with an invalid language.
+        let two = two_scanned_pages();
+        let o = ConvertOptions {
+            ocr_lang: Some("bad;x".into()),
+            ..Default::default()
+        };
+        let (md, w) = convert(&two, &o).unwrap();
+        assert_eq!(md, "", "blank pages must not become page breaks");
+        assert!(w.iter().any(|w| w.contains("not valid")), "{w:?}");
+        let (md, w) = convert(&two, &no_ocr()).unwrap();
+        assert_eq!(md, "");
+        assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    /// Two image-only pages (scripts/make_fixtures.py).
+    fn two_scanned_pages() -> Vec<u8> {
+        fixture("pdf/scanned2.pdf")
     }
 
     #[test]

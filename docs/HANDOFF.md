@@ -229,3 +229,11 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 - CLI `--ocr-lang`, app "OCR language" field. Tests: lang validation, Tesseract scan/page (skip if not
   installed), junk detection.
 - Known: page OCR is sequential (~0.7 s/page with ocrs at 200 dpi); 151-page scan took ~110 s.
+
+### T7.12 round 2 (fixes for REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | OCR problem hidden on multi-page PDFs; blank pages joined as `---` | `pages()` returns how many pages needed OCR; if OCR can't run, one warning with the reason. All-blank PDF → `""`. Test `multi_page_blank_pdf_reports_ocr_problem` (new fixture `pdf/scanned2.pdf`). |
+| 2 | Junk filter dropped real "Q? A?" | `?` counts only in runs ≥3; needs ≥8 bad chars and >25%. |
+| 3 | Short real pages replaced by OCR | Whole-page OCR only for pages with no text or junk; short pages keep text (+ picture OCR). |
+| 4 | Same OCR failure repeated per page | Warnings de-duplicated. |
