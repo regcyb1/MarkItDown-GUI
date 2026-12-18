@@ -84,3 +84,21 @@ forces native for everything. The parity test enforces the threshold for exactly
 
 **Consequences:** With MarkItDown installed, Office files go through Python (slower, ~1 s startup) until
 native parity improves. Promoting a format = edit `native_default()` + record here.
+
+---
+
+## ADR-006 — Desktop app shape (T4)
+**Status:** Proposed
+
+**Decision:**
+- `app/src-tauri` is its **own Cargo workspace** (excluded from the root one), so `cargo test --workspace`
+  and CI for core/CLI stay fast and need no webview system libraries.
+- UI is **plain HTML/CSS/JS** in `app/ui`, using Tauri's global API (`withGlobalTauri`). No bundler, no npm
+  runtime deps; only `@tauri-apps/cli` as a dev dependency.
+- Preview rendering happens in Rust (`pulldown-cmark`) with raw HTML turned into text, plus a strict CSP and
+  link clicks blocked, so a document can't inject script or navigate the window.
+- Settings persist in the webview's `localStorage`. Watch mode is a Rust `notify` watcher that emits
+  `watch-file` events; the UI converts and auto-saves those files.
+- Output writes go through `docdrop_core::write_output` (never overwrites the source).
+
+**Consequences:** Small, dependency-light app. If the UI grows a lot, revisit a framework.

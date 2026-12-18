@@ -123,3 +123,31 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 | Finding | Action |
 |---|---|
 | R2-1 blank-separated tables counted as one | Fixed. Similarity still uses `normalize` (blanks dropped); structure now uses `lines_with_blanks`, so a blank line ends a table block. Test: `structure_catches_tables_merged_across_blank_line` (Codex's exact repro, similarity ≥ 0.90, tables 2 vs 1). Parity scores unchanged. |
+
+---
+
+**Task:** T4.1–T4.5 — Desktop app   **Branch:** task/T4-app (stacked on task/T3-parity)   **Round:** 1
+
+## What I changed
+- `app/` Tauri 2 app (ADR-006). Commands in `app/src-tauri/src/commands.rs`: `convert` (spawn_blocking),
+  `expand_paths` (recursive, supported extensions), `python_available`, `render_markdown` (raw HTML escaped),
+  `save_markdown` (uses `write_output`). `watch.rs`: `start_watch` / `stop_watch`.
+- `app/ui`: drop zone + Add files / Add folder, queue with per-file status / backend / warnings,
+  2 conversions at a time, Convert all (retries failed), Save / Save all / Clear, Rendered/Raw preview, Copy
+  (also Ctrl/Cmd+C when nothing is selected), settings panel (output folder, backend, watch folder; persisted),
+  MarkItDown-missing banner. Dark mode, visible focus, keyboard-selectable queue items.
+- Core: `FOLDER_EXTENSIONS` + `has_folder_extension` moved into core (CLI + app share them).
+
+## How to test it
+```bash
+cd app/src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
+cd app && npm install && npm run tauri build -- --debug --bundles app
+```
+Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python), Raw preview showed it.
+
+## Checks
+- [x] root fmt / clippy / test  - [x] app fmt / clippy / test (5 tests)  - [x] `tauri build --debug` (.app)
+
+## Known gaps
+- DMG bundling failed here (Finder AppleScript timeout in this environment); `.app` bundles fine.
+- Ctrl+V paste-a-path not done (T4.6). App not in CI yet (T4.7 added).
