@@ -74,8 +74,8 @@ fn office_and_text(
         };
         let describer: Option<Arc<dyn anytomd::ImageDescriber>> = match engine {
             Ok(None) => None,
-            Ok(Some(e)) => Some(Arc::new(OcrDescriber(Some(e)))),
-            Err(_) => Some(Arc::new(OcrDescriber(None))),
+            Ok(Some(e)) => Some(Arc::new(OcrDescriber::new(Ok(e)))),
+            Err(problem) => Some(Arc::new(OcrDescriber::new(Err(problem)))),
         };
         let options = anytomd::ConversionOptions {
             max_input_bytes: usize::try_from(opts.max_input_bytes).unwrap_or(usize::MAX),
@@ -94,15 +94,21 @@ fn office_and_text(
     }
 }
 
-/// Drop "no text in picture" notes; collapse "models missing" into one warning.
+/// Drop "no text in picture" notes; collapse "OCR unavailable" and "too many
+/// images" into one warning each.
 fn office_warnings(raw: Vec<anytomd::ConversionWarning>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for w in raw {
         if w.message.contains(ocr::NO_TEXT) {
             continue;
         }
-        let msg = if w.message.contains(ocr::NO_MODELS) {
-            ocr::MODELS_MISSING.to_string()
+        let msg = if let Some(i) = w.message.find(ocr::NO_MODELS) {
+            w.message[i + ocr::NO_MODELS.len()..].to_string()
+        } else if w.message.contains(ocr::OVER_BUDGET) {
+            format!(
+                "Only the first {} images were read with OCR.",
+                ocr::MAX_OCR_IMAGES
+            )
         } else {
             w.message
         };
@@ -219,13 +225,19 @@ mod tests {
         };
         let out = office_warnings(vec![
             w(&format!("x: {}", ocr::NO_TEXT)),
-            w(&format!("a: {}", ocr::NO_MODELS)),
-            w(&format!("b: {}", ocr::NO_MODELS)),
+            w(&format!("a: {}{}", ocr::NO_MODELS, ocr::MODELS_MISSING)),
+            w(&format!("b: {}{}", ocr::NO_MODELS, ocr::MODELS_MISSING)),
+            w(&format!("c: {}", ocr::OVER_BUDGET)),
+            w(&format!("d: {}", ocr::OVER_BUDGET)),
             w("real problem"),
         ]);
         assert_eq!(
             out,
-            [ocr::MODELS_MISSING.to_string(), "real problem".into()]
+            [
+                ocr::MODELS_MISSING.to_string(),
+                "Only the first 300 images were read with OCR.".into(),
+                "real problem".into()
+            ]
         );
     }
 

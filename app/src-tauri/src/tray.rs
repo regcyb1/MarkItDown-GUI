@@ -21,7 +21,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         ))?)
         .tooltip("DocDrop")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        // macOS menu-bar items open their menu on click; elsewhere left click opens the window.
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show(app),
             // The window owns the pickers and queue; ask it to open one.

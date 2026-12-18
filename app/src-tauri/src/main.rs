@@ -34,10 +34,11 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.run(|app, event| {
+    app.run(|_app, _event| {
         // macOS: clicking the Dock icon brings the hidden window back.
-        if let tauri::RunEvent::Reopen { .. } = event {
-            tray::show(app);
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            tray::show(_app);
         }
     });
 }

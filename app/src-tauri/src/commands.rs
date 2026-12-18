@@ -7,6 +7,7 @@ use docdrop_core::{
 };
 use pulldown_cmark::{html, Event, Options, Parser};
 use serde::Serialize;
+use tauri::Manager;
 
 /// What the UI needs to show for one converted file.
 #[derive(Debug, Serialize)]
@@ -36,6 +37,7 @@ async fn off_ui<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 /// Convert one file on a worker thread so the UI never blocks.
 #[tauri::command]
 pub async fn convert(
+    app: tauri::AppHandle,
     path: String,
     backend_name: String,
     ocr: bool,
@@ -43,6 +45,8 @@ pub async fn convert(
     let opts = ConvertOptions {
         backend: backend(&backend_name),
         ocr,
+        // Bundled models (Linux packages put resources where core doesn't look).
+        ocr_models: app.path().resource_dir().ok().map(|d| d.join("models")),
         ..Default::default()
     };
     tauri::async_runtime::spawn_blocking(move || convert_file(Path::new(&path), &opts))

@@ -207,3 +207,12 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 ## Known gaps
 - Tray menu not verified visually (computer-use locked by another session); human should check the menu bar.
 - Release .app 39 MB (> 20 MB target) → T7.8.
+
+### Round 2 (fixes for REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `RunEvent::Reopen` macOS-only → Win/Linux build break | `#[cfg(target_os = "macos")]` on the handler (`app/src-tauri/src/main.rs`). App CI job (ubuntu) added on `task/T5-release`. |
+| 2 | Office OCR unbounded (per placement) | `OcrDescriber` caches by image bytes and caps distinct images at `MAX_OCR_IMAGES` (300, shared with PDF); over-budget → one warning. Test `describer_caches_and_caps_images`. 200-placement DOCX: 39 s → 0.23 s. |
+| 3 | Linux packages: models not found | App passes `resource_dir()/models` as `ocr_models`. |
+| 4 | Windows tray left click opens window + menu | `show_menu_on_left_click(cfg!(target_os = "macos"))`. |
+| 5 | Corrupt models reported as "missing" in Office | Describer carries the real reason; `office_warnings` shows it. |

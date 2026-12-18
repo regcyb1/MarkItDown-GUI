@@ -8,8 +8,6 @@ use pdf_oxide::PdfDocument;
 
 use crate::{ocr, ConvertError, ConvertOptions};
 
-/// Most page images OCR'd per document; keeps huge scans bounded.
-const MAX_OCR_IMAGES: usize = 300;
 /// Pages are joined like `pdf_oxide`'s own multi-page output.
 const PAGE_BREAK: &str = "\n\n---\n\n";
 
@@ -50,7 +48,7 @@ fn pages(data: &[u8], engine: Option<&OcrEngine>) -> Result<(String, Vec<String>
         ..Default::default()
     };
     let count = doc.page_count().map_err(|e| e.to_string())?;
-    let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), MAX_OCR_IMAGES);
+    let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), ocr::MAX_OCR_IMAGES);
     for p in 0..count {
         let mut page = doc
             .to_markdown(p, &opts)
@@ -70,7 +68,8 @@ fn pages(data: &[u8], engine: Option<&OcrEngine>) -> Result<(String, Vec<String>
     }
     if budget == 0 {
         warnings.push(format!(
-            "Only the first {MAX_OCR_IMAGES} images were read with OCR."
+            "Only the first {} images were read with OCR.",
+            ocr::MAX_OCR_IMAGES
         ));
     }
     Ok((out.join(PAGE_BREAK), warnings))

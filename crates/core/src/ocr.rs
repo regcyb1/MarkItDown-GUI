@@ -135,14 +135,61 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
     Ok(reader.decode().map_err(|e| e.to_string())?.into_rgb8())
 }
 
-/// OCR for pictures inside DOCX/PPTX: anytomd puts the text in the image's alt
-/// text. `None` = OCR wanted but models missing (reported once by the caller).
-pub(crate) struct OcrDescriber(pub Option<Arc<OcrEngine>>);
+/// Most distinct images OCR'd per document (PDF pages or Office pictures).
+pub(crate) const MAX_OCR_IMAGES: usize = 300;
+
+/// OCR for pictures inside DOCX/PPTX/XLSX: anytomd puts the text in the image's
+/// alt text. anytomd calls this once per *placement*, so results are cached by
+/// image bytes and at most [`MAX_OCR_IMAGES`] distinct images are read.
+pub(crate) struct OcrDescriber {
+    /// `Err` = OCR wanted but unavailable (reported once by the caller).
+    engine: Result<Arc<OcrEngine>, String>,
+    done: Mutex<HashMap<(usize, u64), Option<String>>>,
+}
 
 /// Marker for "no text in this picture": those warnings are dropped, not shown.
 pub(crate) const NO_TEXT: &str = "docdrop-ocr: no text";
-/// Marker for "models missing": collapsed into one [`MODELS_MISSING`] warning.
-pub(crate) const NO_MODELS: &str = "docdrop-ocr: no models";
+/// Marker for "OCR unavailable"; the reason follows it. Collapsed into one warning.
+pub(crate) const NO_MODELS: &str = "docdrop-ocr: unavailable: ";
+/// Marker for "image budget used up". Collapsed into one warning.
+pub(crate) const OVER_BUDGET: &str = "docdrop-ocr: over budget";
+
+impl OcrDescriber {
+    pub(crate) fn new(engine: Result<Arc<OcrEngine>, String>) -> Self {
+        Self {
+            engine,
+            done: Mutex::default(),
+        }
+    }
+
+    fn text_for(&self, bytes: &[u8]) -> Result<Option<String>, String> {
+        let engine = self
+            .engine
+            .as_ref()
+            .map_err(|e| format!("{NO_MODELS}{e}"))?;
+        let key = (bytes.len(), {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            bytes.hash(&mut h);
+            h.finish()
+        });
+        let lock = || {
+            self.done
+                .lock()
+                .map_err(|_| "OCR state poisoned".to_string())
+        };
+        if let Some(hit) = lock()?.get(&key) {
+            return Ok(hit.clone());
+        }
+        if lock()?.len() >= MAX_OCR_IMAGES {
+            return Err(OVER_BUDGET.into());
+        }
+        let text = read_text(engine, &decode(bytes)?)?;
+        let text = (!text.is_empty()).then(|| text.replace('\n', " "));
+        lock()?.insert(key, text.clone());
+        Ok(text)
+    }
+}
 
 impl anytomd::ImageDescriber for OcrDescriber {
     fn describe(
@@ -152,13 +199,10 @@ impl anytomd::ImageDescriber for OcrDescriber {
         _prompt: &str,
     ) -> Result<String, anytomd::ConvertError> {
         let fail = |reason: String| anytomd::ConvertError::MalformedDocument { reason };
-        let engine = self.0.as_ref().ok_or_else(|| fail(NO_MODELS.into()))?;
-        let text = read_text(engine, &decode(bytes).map_err(fail)?).map_err(fail)?;
-        if text.is_empty() {
-            // Err keeps the document's own alt text instead of blanking it.
-            return Err(fail(NO_TEXT.into()));
-        }
-        Ok(text.replace('\n', " "))
+        // Err keeps the document's own alt text instead of blanking it.
+        self.text_for(bytes)
+            .map_err(fail)?
+            .ok_or_else(|| fail(NO_TEXT.into()))
     }
 }
 
@@ -208,6 +252,38 @@ pub(crate) mod tests {
         v.extend(100_000u32.to_be_bytes());
         v.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
         v
+    }
+
+    #[test]
+    fn describer_caches_and_caps_images() {
+        let Some(e) = test_engine() else { return };
+        let scan = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/png/scan.png"),
+        )
+        .unwrap();
+        let d = OcrDescriber::new(Ok(e));
+        let first = d.text_for(&scan).unwrap().unwrap();
+        assert!(first.starts_with("Scanned Notice"), "{first}");
+        // Repeats are served from the cache (fast even 1000 times).
+        let t = std::time::Instant::now();
+        for _ in 0..1000 {
+            assert_eq!(d.text_for(&scan).unwrap().as_deref(), Some(first.as_str()));
+        }
+        assert!(t.elapsed().as_secs() < 2);
+        // Fill the budget; a new image is then refused, a cached one still served.
+        d.done
+            .lock()
+            .unwrap()
+            .extend((0..MAX_OCR_IMAGES).map(|i| ((0, i as u64), None)));
+        let mut other = scan.clone();
+        other.push(0);
+        assert_eq!(d.text_for(&other).unwrap_err(), OVER_BUDGET);
+        assert!(d.text_for(&scan).unwrap().is_some());
+        let off = OcrDescriber::new(Err("broken model".into()));
+        assert_eq!(
+            off.text_for(&scan).unwrap_err(),
+            format!("{NO_MODELS}broken model")
+        );
     }
 
     #[test]
