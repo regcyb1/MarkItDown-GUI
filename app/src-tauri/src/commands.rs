@@ -27,7 +27,10 @@ fn backend(name: &str) -> BackendChoice {
 /// Convert one file on a worker thread so the UI never blocks.
 #[tauri::command]
 pub async fn convert(path: String, backend_name: String) -> Result<ConvertResponse, String> {
-    let opts = ConvertOptions { backend: backend(&backend_name), ..Default::default() };
+    let opts = ConvertOptions {
+        backend: backend(&backend_name),
+        ..Default::default()
+    };
     tauri::async_runtime::spawn_blocking(move || convert_file(Path::new(&path), &opts))
         .await
         .map_err(|_| "The conversion stopped unexpectedly.".to_string())?
@@ -119,7 +122,8 @@ mod tests {
 
     #[test]
     fn preview_escapes_raw_html() {
-        let html = render_markdown("# Hi\n\n<script>alert(1)</script>\n\n| a |\n|---|\n| b |\n".into());
+        let html =
+            render_markdown("# Hi\n\n<script>alert(1)</script>\n\n| a |\n|---|\n| b |\n".into());
         assert!(html.contains("<h1>Hi</h1>"));
         assert!(html.contains("&lt;script&gt;"));
         assert!(!html.contains("<script>"));
@@ -129,7 +133,10 @@ mod tests {
     #[test]
     fn markdown_path_rules() {
         let src = Path::new("/docs/report.docx");
-        assert_eq!(markdown_path(src, None).unwrap(), Path::new("/docs/report.md"));
+        assert_eq!(
+            markdown_path(src, None).unwrap(),
+            Path::new("/docs/report.md")
+        );
         assert_eq!(
             markdown_path(src, Some(Path::new("/out"))).unwrap(),
             Path::new("/out/report.md")
@@ -145,7 +152,10 @@ mod tests {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         let got = expand_paths(vec![dir.path().display().to_string()]);
-        let names: Vec<_> = got.iter().map(|p| Path::new(p).file_name().unwrap()).collect();
+        let names: Vec<_> = got
+            .iter()
+            .map(|p| Path::new(p).file_name().unwrap())
+            .collect();
         assert_eq!(names, ["a.docx", "b.csv"]);
     }
 

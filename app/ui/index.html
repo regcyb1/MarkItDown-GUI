@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DocDrop</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>DocDrop</h1>
+    <span class="tagline">Documents in, Markdown out</span>
+    <button id="settings-toggle" aria-expanded="false" aria-controls="settings">Settings</button>
+  </header>
+
+  <div id="python-banner" class="banner" role="status" hidden>
+    <strong>PDF and some other formats need Microsoft's MarkItDown.</strong>
+    Word, PowerPoint, Excel, CSV, JSON, HTML and text files work without it.
+    To add PDF support, install Python, then run
+    <code>pip install 'markitdown[all]'</code> and restart DocDrop.
+  </div>
+
+  <section id="settings" class="settings" hidden aria-label="Settings">
+    <fieldset>
+      <legend>Save Markdown to</legend>
+      <label><input type="radio" name="out" value="same" checked> Same folder as the original</label>
+      <label><input type="radio" name="out" value="custom"> This folder:</label>
+      <button id="pick-output">Choose…</button>
+      <span id="output-path" class="path">(none)</span>
+    </fieldset>
+    <fieldset>
+      <legend>Converter</legend>
+      <label for="backend">Backend</label>
+      <select id="backend">
+        <option value="auto">Auto (recommended)</option>
+        <option value="native">Native (built in, no Python)</option>
+        <option value="python">Python (MarkItDown)</option>
+      </select>
+    </fieldset>
+    <fieldset>
+      <legend>Watch folder</legend>
+      <label><input type="checkbox" id="watch-on"> Convert and save new files dropped into:</label>
+      <button id="pick-watch">Choose…</button>
+      <span id="watch-path" class="path">(none)</span>
+    </fieldset>
+  </section>
+
+  <main>
+    <section class="left" aria-label="Files">
+      <div id="drop" class="drop" tabindex="-1">
+        <p><strong>Drop files or folders here</strong></p>
+        <p class="hint">DOCX, PPTX, XLSX, XLS, CSV, JSON, HTML, TXT, PDF</p>
+        <div class="row">
+          <button id="add-files">Add files</button>
+          <button id="add-folder">Add folder</button>
+        </div>
+      </div>
+      <div class="row toolbar">
+        <button id="convert-all">Convert all</button>
+        <button id="save-all">Save all</button>
+        <button id="clear">Clear</button>
+      </div>
+      <ul id="queue" class="queue" aria-label="Queue" aria-live="polite"></ul>
+    </section>
+
+    <section class="right" aria-label="Preview">
+      <div class="row toolbar">
+        <div role="tablist" aria-label="Preview mode">
+          <button role="tab" id="tab-rendered" aria-selected="true">Rendered</button>
+          <button role="tab" id="tab-raw" aria-selected="false">Raw</button>
+        </div>
+        <span class="spacer"></span>
+        <button id="copy">Copy</button>
+        <button id="save">Save</button>
+      </div>
+      <div id="meta" class="meta" aria-live="polite"></div>
+      <article id="rendered" class="preview markdown-body"><p class="hint">Select a converted file to preview it.</p></article>
+      <textarea id="raw" class="preview raw" readonly hidden aria-label="Raw Markdown"></textarea>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="main.js"></script>
+</body>
+</html>
