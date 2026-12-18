@@ -64,11 +64,11 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 4 — Desktop app (Tauri 2)
 
-- [r] **T4.1 Tauri scaffold** in `app/`, calling `docdrop-core` via Tauri commands.
-- [r] **T4.2 Drop zone + queue** — files and folders, per-file status, converts in background threads, UI never freezes.
-- [r] **T4.3 Preview pane** — rendered/raw toggle, copy, save, save all.
-- [r] **T4.4 Settings** — output folder, backend choice, watch folder; persisted.
-- [r] **T4.5 Python-missing banner** with install instructions.
+- [x] **T4.1 Tauri scaffold** in `app/`, calling `docdrop-core` via Tauri commands.
+- [x] **T4.2 Drop zone + queue** — files and folders, per-file status, converts in background threads, UI never freezes.
+- [x] **T4.3 Preview pane** — rendered/raw toggle, copy, save, save all.
+- [x] **T4.4 Settings** — output folder, backend choice, watch folder; persisted.
+- [x] **T4.5 Python-missing banner** with install instructions.
 - [ ] **T4.6 Polish** — keyboard shortcuts, accessibility, error messages reviewed by a non-programmer.
 
 - [ ] **T4.7 App CI** — build + test `app/src-tauri` in CI (needs webkit2gtk on Ubuntu; Windows runner fine).
