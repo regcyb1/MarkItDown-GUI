@@ -26,3 +26,11 @@ tempfile = "3"
 # OCR (rten/ocrs) is unusably slow unoptimised; optimise dependencies even in dev builds.
 [profile.dev.package."*"]
 opt-level = 3
+
+# Smaller release binaries (T7.8): one codegen unit + thin LTO, symbols stripped.
+# opt-level stays 3: OCR and PDF parsing are CPU-bound.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "unwind" # the PDF reader's panics are caught (catch_unwind), so never "abort"

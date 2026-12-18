@@ -315,3 +315,18 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
   tables are unverified → new task T7.13.
 - Fixture `pdf/tables.pdf` + golden; parity `UPSTREAM_WRONG` list skips the floor for that fixture
   (upstream output is wrong); unit test `ruled_table_becomes_markdown_table` pins ours.
+
+---
+
+**Task:** T7.8 Binary size   **Branch:** task/T7.8-binary-size   **Round:** 1
+
+- `[profile.release]` in both workspaces: `lto = "thin"`, `codegen-units = 1`, `strip = true`; `panic` stays
+  `unwind` (pdf.rs and the OCR pool rely on `catch_unwind`); `opt-level` stays 3 (OCR/PDF are CPU-bound).
+- Measured, release CLI (macOS arm64): 25.6 MB → 17.5 MB (−32%). (TASKS' 13.6 MB was before T7.5/T6.1/T7.6 added formats + MCP.) OCR speed unchanged (12-page scan 5.55 s → 5.39 s).
+  Clean release build ≈ 8 min (was ≈ 3); CI release jobs get slower, PR CI (debug) unaffected.
+- Not measured: the app bundle (installer target < 20 MB still unlikely: the OCR models alone are 12 MB).
+- Not tried: `opt-level = "s"` (would slow OCR), fat LTO (much longer builds for ~1–2 MB).
+
+### T7.8 round 1 review notes applied
+- Baseline note added above; installer-size follow-up filed as T7.15. Release backtraces show addresses only
+  (`strip = true`); switch to `strip = "debuginfo"` if readable backtraces are needed later.
