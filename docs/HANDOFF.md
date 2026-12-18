@@ -184,3 +184,26 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 ## Known gaps
 - No Codex review yet: Codex hit its usage limit (resets ~1:05 PM). Review pending.
 - T7.4 OCR, T7.5 more formats, T7.6 PDF tables, T7.7 native resource guard, T7.8 binary size added.
+
+---
+
+**Task:** T7.4 OCR + T7.9 menu-bar icon   **Branch:** task/T7-rust-first   **Round:** 1
+
+## What I changed
+- `crates/core/src/ocr.rs`: model search, cached `ocrs` engine, `read_text` (size limits, panic-safe), `decode`
+  (alloc limit), `OcrDescriber` for anytomd. `ConvertOptions { ocr: true, ocr_models: None }`.
+- Images: `## Text in image`. PDF: per-page text + OCR of page images (scanned page → OCR is the body).
+  DOCX/PPTX/XLSX pictures: OCR → alt text (not .xls: anytomd bug, T7.10).
+- CLI `--no-ocr` (convert + watch). App: OCR checkbox (persisted), models bundled as resources.
+- `scripts/fetch_ocr_models.sh` (SHA-256 checked), CI fetches models. Fixtures: `png/scan.png`,
+  `pdf/scanned.pdf`, `pdf/mixed.pdf`, `docx/poster.docx` (+ goldens; parity runs with OCR off).
+- App tray: `app/src-tauri/src/tray.rs` — menu-bar template icon; menu Open / Convert Files… / Convert Folder… / Quit.
+  Closing the window hides it (stays in menu bar, watch keeps running); Dock click reopens.
+
+## Checks
+- [x] root fmt/clippy/test (OCR tests run when models present; skip otherwise)  - [x] app clippy/test + npm test
+- [x] release `.app` built with models in `Contents/Resources/models`; launched OK.
+
+## Known gaps
+- Tray menu not verified visually (computer-use locked by another session); human should check the menu bar.
+- Release .app 39 MB (> 20 MB target) → T7.8.

@@ -304,6 +304,8 @@ function wire() {
     if (t === "drop") addPaths(e.payload.paths);
   });
   listen("watch-file", (e) => addPaths([e.payload], { autoSave: true }));
+  // Menu-bar / tray menu: "Convert Files…" and "Convert Folder…".
+  listen("tray-pick", (e) => (e.payload === "folder" ? $("add-folder") : $("add-files")).click());
 
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;
