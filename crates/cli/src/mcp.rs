@@ -186,10 +186,11 @@ fn local_path(uri: &str) -> Result<PathBuf, String> {
 
 /// Refuse relative paths and anything that names a network location.
 fn check_local(path: &str) -> Result<(), String> {
+    let lower = path.to_ascii_lowercase().replace("/./", "/");
     let remote = path.starts_with("\\\\")
         || path.starts_with("//")
-        || path.starts_with("/net/")
-        || path.to_ascii_lowercase().starts_with("\\\\?\\unc\\");
+        || lower.starts_with("/net/")
+        || lower.starts_with("\\\\?\\unc\\");
     if remote {
         return Err(
             "Network paths are not supported; copy the file to this computer first.".into(),
@@ -260,6 +261,8 @@ mod tests {
             r"\\?\UNC\server\share\a.pdf",
             "//server/share/a.pdf",
             "/net/server/a.pdf",
+            "/NET/server/a.pdf",
+            "/./net/server/a.pdf",
             "relative/a.pdf",
         ] {
             assert!(local_path(bad).is_err(), "{bad}");
