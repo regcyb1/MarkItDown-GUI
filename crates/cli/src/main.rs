@@ -159,7 +159,7 @@ fn options(backend: Backend, no_ocr: bool) -> ConvertOptions {
 }
 
 /// Write Markdown next to the source, or under `output` at `job.rel_out`.
-/// Write the Markdown for `job`; blank results are an error, not an empty file.
+/// Blank results are an error, not an empty file.
 fn write_markdown(job: &Job, output: Option<&Path>, r: &ConvertResult) -> Result<PathBuf> {
     if r.markdown.trim().is_empty() {
         // An empty .md file looks like success; report it instead.

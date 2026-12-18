@@ -97,5 +97,5 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [ ] **T7.6 PDF tables** — `pdf_oxide` leaves borderless tables as text lines; try table detection options or post-processing.
 - [x] **T7.9 Menu-bar / tray icon** — DocDrop in the macOS menu bar (Windows tray): open window, convert files/folder, quit; closing the window keeps it running.
 - [ ] **T7.10 Copy anytomd .xls describer bug upstream** — anytomd fails on legacy `.xls` when an `image_describer` is set (we skip OCR there); report/fix upstream.
-- [r] **T7.11 Blank output** — never write an empty `.md`: core warns (with a hint to use Auto when forced MarkItDown finds nothing), CLI reports a failure, app shows the reason.
+- [x] **T7.11 Blank output** — never write an empty `.md`: core warns (with a hint to use Auto when forced MarkItDown finds nothing), CLI reports a failure, app shows the reason.
 - [ ] **T7.12 Non-Latin OCR / broken font maps** — PDFs whose fonts lack a Unicode map (e.g. CorelDRAW Devanagari) extract as `????`; `ocrs` reads Latin script only. Options: detect garbage text and OCR the page; Devanagari-capable OCR (Tesseract `nep`/`hin`, not pure Rust). Owner decision needed.
