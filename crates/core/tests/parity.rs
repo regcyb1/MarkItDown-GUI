@@ -32,7 +32,7 @@ const FLOORS: &[(&str, f64, bool)] = &[
     ("xls", 0.8, true),
     ("xlsx", 0.8, true),
     // MarkItDown echoes XML raw; we pretty-print it in a fenced block.
-    ("xml", 0.0, false),
+    ("xml", 0.4, true),
     ("zip", 0.5, false),
 ];
 

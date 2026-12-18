@@ -45,6 +45,9 @@ pub(crate) fn convert(
         md.push_str(&format!("**Author:** {a}\n\n"));
     }
     let mut warnings = Vec::new();
+    // Each chapter file is converted once, and all chapters together stay within
+    // the unzipped-size budget (a spine can name one big file many times).
+    let (mut done, mut used) = (std::collections::HashSet::new(), 0u64);
     for idref in opf
         .iter()
         .filter(|e| e.name == "itemref")
@@ -54,7 +57,17 @@ pub(crate) fn convert(
             warnings.push(format!("EPUB chapter \"{idref}\" is missing."));
             continue;
         };
-        let chapter = read_bytes(&mut zip, &path, cap).and_then(|b| html_to_markdown(&b, opts));
+        if !done.insert(path.clone()) {
+            continue;
+        }
+        let chapter = read_bytes(&mut zip, &path, cap.saturating_sub(used)).and_then(|b| {
+            used += b.len() as u64;
+            html_to_markdown(&b, opts)
+        });
+        if used >= cap {
+            warnings.push("EPUB is larger than the size limit; the rest was skipped.".into());
+            break;
+        }
         match chapter {
             Ok(text) if !text.trim().is_empty() => {
                 md.push_str(text.trim());
@@ -157,5 +170,37 @@ mod tests {
         );
         assert!(one < md.find("# Chapter Two").unwrap(), "{md}");
         assert!(convert(b"PK\x03\x04 not a zip", &ConvertOptions::default()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn repeated_spine_entries_are_converted_once() {
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let o = zip::write::SimpleFileOptions::default();
+        let mut put = |n: &str, d: &str| {
+            w.start_file(n, o).unwrap();
+            w.write_all(d.as_bytes()).unwrap();
+        };
+        put("mimetype", "application/epub+zip");
+        put(
+            "META-INF/container.xml",
+            r#"<container><rootfiles><rootfile full-path="p.opf"/></rootfiles></container>"#,
+        );
+        let refs = r#"<itemref idref="c"/>"#.repeat(100);
+        put(
+            "p.opf",
+            &format!(
+                r#"<package><manifest><item id="c" href="c.html"/></manifest><spine>{refs}</spine></package>"#
+            ),
+        );
+        put("c.html", "<p>ONCE</p>");
+        let data = w.finish().unwrap().into_inner();
+        let (md, _, _) = convert(&data, &ConvertOptions::default()).unwrap();
+        assert_eq!(md.matches("ONCE").count(), 1, "{md}");
     }
 }

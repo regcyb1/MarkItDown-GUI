@@ -650,6 +650,8 @@ version = "0.1.0"
 dependencies = [
  "anytomd",
  "cfb",
+ "codepage",
+ "encoding_rs",
  "image",
  "imagesize",
  "kamadak-exif",
@@ -658,6 +660,7 @@ dependencies = [
  "pdf_oxide",
  "quick-xml 0.41.0",
  "rten",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tracing",

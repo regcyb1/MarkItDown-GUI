@@ -252,3 +252,16 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 - Fixtures + MarkItDown goldens for each; parity floors set from measured scores (xml floor 0: upstream
   echoes raw XML, we pretty-print).
 - Known: ZIP entries each get the full per-file limits (bounded by outer zip-bomb check + entry count).
+
+### T7.5 round 2 (fixes for Codex REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | XML pretty-print grows quadratically | XML and code no longer go through anytomd: new `converter/code.rs` fences the text verbatim (output ≈ input). Test with 1,000-deep nesting. |
+| 2 | EPUB spine repeats bypass budget | Each chapter path converted once; total chapter bytes capped by `max_unzipped_bytes`, warning when cut. Test: 100 refs → 1 copy. |
+| 3 | Substring detection | XML kind from the real root element (quick-xml, comments/doctype skipped; `<rss`/`<feed` without declaration too); notebook needs top-level `cells` array + `nbformat` (serde_json). Regression tests. |
+| 4 | Atom XHTML bodies lost | `Elem.inner` byte range; `type="xhtml"` (or element-only) bodies converted from the raw subtree. Test. |
+| 5 | Code extensions unsupported/unfenced | Own fence for every `CODE_EXTENSIONS` entry with a language tag; fence longer than any backtick run. Test over the full list. |
+| 6 | MSG silent truncation | Streams read to limit+1: over-limit → cut + warning; read errors → warning. MSG now returns warnings. Test. |
+| 7 | ANSI MSG decoded as UTF-8 | `001E` strings decoded with PidTagMessageCodepage / PidTagInternetCodepage (`codepage` + `encoding_rs`), Windows-1252 fallback. Test. |
+
+Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on merge (nested worktree confuses cargo). Legacy .doc/.ppt stay on Python (TASKS wording). New deps: `codepage`, `encoding_rs` (both tiny; encoding_rs already in tree via anytomd), `serde_json`.

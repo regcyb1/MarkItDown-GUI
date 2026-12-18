@@ -1,6 +1,7 @@
 //! The [`Converter`] trait and its backends.
 
 mod archive;
+mod code;
 mod epub;
 mod image;
 mod msg;

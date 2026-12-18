@@ -10,7 +10,8 @@ pub(crate) fn convert(
     opts: &ConvertOptions,
 ) -> Result<(String, Option<String>), ConvertError> {
     let text = String::from_utf8_lossy(data);
-    let el = elements(&text).map_err(|e| ConvertError::InvalidDocument(format!("feed: {e}")))?;
+    let xml: &str = &text;
+    let el = elements(xml).map_err(|e| ConvertError::InvalidDocument(format!("feed: {e}")))?;
     let child = |parent: usize, name: &str| {
         el.iter()
             .find(|e| e.parent == Some(parent) && e.name == name)
@@ -53,11 +54,37 @@ pub(crate) fn convert(
         if !meta.is_empty() {
             md.push_str(&format!("{}\n\n", meta.join(" · ")));
         }
-        if let Some(body) = child_text(i, &["encoded", "content", "description", "summary"]) {
-            md.push_str(&format!("{}\n\n", rich(&body, opts)));
+        if let Some(body) = body(&el, xml, i, opts) {
+            md.push_str(&format!("{body}\n\n"));
         }
     }
     Ok((md, title))
+}
+
+/// Item body as Markdown: escaped HTML/CDATA text, or Atom `type="xhtml"` markup.
+fn body(el: &[Elem], xml: &str, item: usize, opts: &ConvertOptions) -> Option<String> {
+    for name in ["encoded", "content", "description", "summary"] {
+        let Some(e) = el.iter().find(|e| e.parent == Some(item) && e.name == name) else {
+            continue;
+        };
+        let has_children = el.iter().any(|c| c.parent == Some(el_index(el, e)));
+        let md = if e.attr("type") == Some("xhtml") || (e.text.trim().is_empty() && has_children) {
+            html_to_markdown(e.inner(xml).as_bytes(), opts).unwrap_or_default()
+        } else {
+            rich(e.text.trim(), opts)
+        };
+        let md = md.trim().to_string();
+        if !md.is_empty() {
+            return Some(md);
+        }
+    }
+    None
+}
+
+fn el_index(el: &[Elem], e: &Elem) -> usize {
+    el.iter()
+        .position(|x| std::ptr::eq(x, e))
+        .unwrap_or(usize::MAX)
 }
 
 /// RSS `<link>text</link>` or Atom `<link href=… rel="alternate"?>`.
@@ -88,4 +115,17 @@ fn rich(s: &str, opts: &ConvertOptions) -> String {
         }
     }
     s.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atom_xhtml_body_is_kept() {
+        let feed = br#"<feed xmlns="http://www.w3.org/2005/Atom"><title>F</title><entry><title>E</title>
+<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>KEEP_THIS_BODY <b>bold</b></p></div></content></entry></feed>"#;
+        let (md, _) = convert(feed, &ConvertOptions::default()).unwrap();
+        assert!(md.contains("KEEP_THIS_BODY **bold**"), "{md}");
+    }
 }

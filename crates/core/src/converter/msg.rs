@@ -9,35 +9,50 @@ use crate::{ConvertError, ConvertOptions};
 /// Biggest property stream we read (bodies included).
 const MAX_STREAM: u64 = 32 * 1024 * 1024;
 
-/// Markdown and title (subject) for an Outlook message.
+/// Markdown, title (subject) and warnings for an Outlook message.
 pub(crate) fn convert(
     data: &[u8],
     opts: &ConvertOptions,
-) -> Result<(String, Option<String>), ConvertError> {
-    let mut cf = cfb::CompoundFile::open(Cursor::new(data))
+) -> Result<(String, Option<String>, Vec<String>), ConvertError> {
+    convert_capped(data, opts, MAX_STREAM)
+}
+
+fn convert_capped(
+    data: &[u8],
+    opts: &ConvertOptions,
+    max: u64,
+) -> Result<(String, Option<String>, Vec<String>), ConvertError> {
+    let cf = cfb::CompoundFile::open(Cursor::new(data))
         .map_err(|e| ConvertError::InvalidDocument(format!("MSG: {e}")))?;
-    let mut prop = |dir: &str, tag: &str| string_prop(&mut cf, dir, tag);
-    let subject = prop("", "0037");
-    let from_name = prop("", "0C1A");
-    let from_addr = prop("", "0C1F").or_else(|| prop("", "5D01"));
-    let to = prop("", "0E04");
-    let cc = prop("", "0E03");
-    let date = prop("", "007D").and_then(|h| header_date(&h));
-    let body = prop("", "1000");
-    let html = binary_prop(&mut cf, "", "1013");
+    let mut m = Msg {
+        cf,
+        max,
+        warnings: Vec::new(),
+        ansi: encoding_rs::WINDOWS_1252,
+    };
+    m.ansi = m.codepage();
+    let subject = m.text("", "0037");
+    let from_name = m.text("", "0C1A");
+    let from_addr = m.text("", "0C1F").or_else(|| m.text("", "5D01"));
+    let to = m.text("", "0E04");
+    let cc = m.text("", "0E03");
+    let date = m.text("", "007D").and_then(|h| header_date(&h));
+    let body = m.text("", "1000");
+    let html = m.stream("/__substg1.0_10130102");
 
     let mut md = String::from("# Email Message\n\n");
     let from = match (from_name, from_addr) {
         (Some(n), Some(a)) if n != a => Some(format!("{n} <{a}>")),
         (n, a) => n.or(a),
     };
-    for (label, value) in [
+    let headers = [
         ("From", from),
         ("To", to),
         ("Cc", cc),
         ("Subject", subject.clone()),
         ("Date", date),
-    ] {
+    ];
+    for (label, value) in headers {
         if let Some(v) = value.filter(|v| !v.trim().is_empty()) {
             md.push_str(&format!("**{label}:** {}\n", v.trim()));
         }
@@ -48,45 +63,100 @@ pub(crate) fn convert(
         _ => String::new(),
     };
     md.push_str(&format!("\n## Content\n\n{}\n", content.trim()));
-    let attachments = attachment_names(&mut cf);
+    let attachments = m.attachment_names();
     if !attachments.is_empty() {
         md.push_str("\n## Attachments\n\n");
         for a in attachments {
             md.push_str(&format!("- {a}\n"));
         }
     }
-    Ok((md, subject))
+    Ok((md, subject, m.warnings))
 }
 
-fn read_stream(cf: &mut cfb::CompoundFile<Cursor<&[u8]>>, path: &str) -> Option<Vec<u8>> {
-    let s = cf.open_stream(path).ok()?;
-    let mut buf = Vec::new();
-    s.take(MAX_STREAM).read_to_end(&mut buf).ok()?;
-    Some(buf)
+struct Msg<'a> {
+    cf: cfb::CompoundFile<Cursor<&'a [u8]>>,
+    max: u64,
+    warnings: Vec<String>,
+    /// Encoding of 8-bit (`001E`) strings: the message's code page.
+    ansi: &'static encoding_rs::Encoding,
 }
 
-/// A string property `tag` (4 hex digits): UTF-16 (`001F`) or 8-bit (`001E`).
-fn string_prop(cf: &mut cfb::CompoundFile<Cursor<&[u8]>>, dir: &str, tag: &str) -> Option<String> {
-    if let Some(b) = read_stream(cf, &format!("{dir}/__substg1.0_{tag}001F")) {
-        let units: Vec<u16> = b
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        return Some(
-            String::from_utf16_lossy(&units)
-                .trim_end_matches('\0')
-                .to_string(),
-        );
+impl Msg<'_> {
+    /// A stream's bytes; `None` if absent. Over-limit streams are cut with a
+    /// warning, read errors are reported, never silently dropped.
+    fn stream(&mut self, path: &str) -> Option<Vec<u8>> {
+        let s = match self.cf.open_stream(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                self.warnings.push(format!("Could not read {path}: {e}"));
+                return None;
+            }
+        };
+        let mut buf = Vec::new();
+        if let Err(e) = s.take(self.max.saturating_add(1)).read_to_end(&mut buf) {
+            self.warnings.push(format!("Could not read {path}: {e}"));
+            return None;
+        }
+        if buf.len() as u64 > self.max {
+            buf.truncate(self.max as usize);
+            self.warnings.push(format!(
+                "Part of the message was longer than {} MB and was cut.",
+                self.max / (1024 * 1024)
+            ));
+        }
+        Some(buf)
     }
-    read_stream(cf, &format!("{dir}/__substg1.0_{tag}001E")).map(|b| {
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\0')
-            .to_string()
-    })
-}
 
-fn binary_prop(cf: &mut cfb::CompoundFile<Cursor<&[u8]>>, dir: &str, tag: &str) -> Option<Vec<u8>> {
-    read_stream(cf, &format!("{dir}/__substg1.0_{tag}0102"))
+    /// String property `tag` (4 hex digits): UTF-16 (`001F`) or 8-bit (`001E`).
+    fn text(&mut self, dir: &str, tag: &str) -> Option<String> {
+        if let Some(b) = self.stream(&format!("{dir}/__substg1.0_{tag}001F")) {
+            let units: Vec<u16> = b
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            return Some(
+                String::from_utf16_lossy(&units)
+                    .trim_end_matches('\0')
+                    .to_string(),
+            );
+        }
+        let b = self.stream(&format!("{dir}/__substg1.0_{tag}001E"))?;
+        Some(self.ansi.decode(&b).0.trim_end_matches('\0').to_string())
+    }
+
+    /// The message code page (PidTagMessageCodepage, else PidTagInternetCodepage)
+    /// from the fixed-size property stream; Windows-1252 when absent or unknown.
+    fn codepage(&mut self) -> &'static encoding_rs::Encoding {
+        let Some(props) = self.stream("/__properties_version1.0") else {
+            return encoding_rs::WINDOWS_1252;
+        };
+        // 32-byte header, then 16-byte entries: tag (id << 16 | type), flags, 8-byte value.
+        let find = |want: u32| {
+            props.get(32..)?.chunks_exact(16).find_map(|e| {
+                let tag = u32::from_le_bytes([e[0], e[1], e[2], e[3]]);
+                (tag == want).then(|| u32::from_le_bytes([e[8], e[9], e[10], e[11]]))
+            })
+        };
+        find(0x3FFD_0003)
+            .or_else(|| find(0x3FDE_0003))
+            .and_then(|cp| u16::try_from(cp).ok())
+            .and_then(codepage::to_encoding)
+            .unwrap_or(encoding_rs::WINDOWS_1252)
+    }
+
+    fn attachment_names(&mut self) -> Vec<String> {
+        let dirs: Vec<String> = self
+            .cf
+            .read_root_storage()
+            .filter(|e| e.name().starts_with("__attach_version1.0_"))
+            .map(|e| e.path().to_string_lossy().into_owned())
+            .collect();
+        dirs.iter()
+            .filter_map(|d| self.text(d, "3707").or_else(|| self.text(d, "3704")))
+            .filter(|n| !n.trim().is_empty())
+            .collect()
+    }
 }
 
 /// `Date:` line from the transport headers.
@@ -94,18 +164,6 @@ fn header_date(headers: &str) -> Option<String> {
     headers
         .lines()
         .find_map(|l| l.strip_prefix("Date:").map(|d| d.trim().to_string()))
-}
-
-fn attachment_names(cf: &mut cfb::CompoundFile<Cursor<&[u8]>>) -> Vec<String> {
-    let dirs: Vec<String> = cf
-        .read_root_storage()
-        .filter(|e| e.name().starts_with("__attach_version1.0_"))
-        .map(|e| e.path().to_string_lossy().into_owned())
-        .collect();
-    dirs.iter()
-        .filter_map(|d| string_prop(cf, d, "3707").or_else(|| string_prop(cf, d, "3704")))
-        .filter(|n| !n.trim().is_empty())
-        .collect()
 }
 
 #[cfg(test)]
@@ -149,7 +207,8 @@ mod tests {
 
     #[test]
     fn email_headers_body_and_attachments() {
-        let (md, title) = convert(&sample_msg(), &ConvertOptions::default()).unwrap();
+        let (md, title, w) = convert(&sample_msg(), &ConvertOptions::default()).unwrap();
+        assert!(w.is_empty(), "{w:?}");
         assert_eq!(title.as_deref(), Some("Plot rota"));
         assert_eq!(
             md,
@@ -162,5 +221,44 @@ mod tests {
             crate::Format::Msg
         );
         assert!(convert(b"not ole", &ConvertOptions::default()).is_err());
+    }
+
+    #[test]
+    fn ansi_strings_use_the_message_codepage() {
+        let mut cf = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        let (subject, _, _) = encoding_rs::WINDOWS_1252.encode("café costs € 5");
+        cf.create_stream("/__substg1.0_0037001E")
+            .unwrap()
+            .write_all(&subject)
+            .unwrap();
+        let mut props = vec![0u8; 32];
+        props.extend(0x3FFD_0003u32.to_le_bytes());
+        props.extend([0; 4]);
+        props.extend(1252u32.to_le_bytes());
+        props.extend([0; 4]);
+        cf.create_stream("/__properties_version1.0")
+            .unwrap()
+            .write_all(&props)
+            .unwrap();
+        cf.flush().unwrap();
+        let data = cf.into_inner().into_inner();
+        let (_, title, _) = convert(&data, &ConvertOptions::default()).unwrap();
+        assert_eq!(title.as_deref(), Some("café costs € 5"));
+    }
+
+    #[test]
+    fn oversized_parts_are_cut_with_a_warning() {
+        let mut cf = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        let body = format!("{}END_OF_MESSAGE", "x".repeat(100));
+        cf.create_stream("/__substg1.0_1000001F")
+            .unwrap()
+            .write_all(&utf16(&body))
+            .unwrap();
+        cf.flush().unwrap();
+        let data = cf.into_inner().into_inner();
+        let (md, _, w) = convert_capped(&data, &ConvertOptions::default(), 64).unwrap();
+        assert!(!md.contains("END_OF_MESSAGE"));
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("was cut"), "{w:?}");
     }
 }

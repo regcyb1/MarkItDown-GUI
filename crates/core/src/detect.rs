@@ -90,14 +90,34 @@ fn detect_ole(bytes: &[u8], ext: &str) -> Format {
     }
 }
 
-/// RSS/Atom feeds vs other XML, from the start of the document.
+/// RSS/Atom feeds vs other XML, by the document's root element.
 fn xml_kind(bytes: &[u8]) -> Format {
-    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
-    if head.contains("<rss") || head.contains("<rdf:rdf") || head.contains("<feed") {
-        Format::Rss
-    } else {
-        Format::Xml
+    use quick_xml::events::Event;
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
+    let mut reader = quick_xml::Reader::from_str(&head);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let root = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+                return match root.as_str() {
+                    "rss" | "rdf" | "feed" => Format::Rss,
+                    _ => Format::Xml,
+                };
+            }
+            Ok(Event::Eof) | Err(_) => return Format::Xml,
+            Ok(_) => {} // declaration, comments, doctype, whitespace
+        }
     }
+}
+
+/// A Jupyter notebook: top-level `cells` array and `nbformat` key.
+fn is_notebook(text: &str) -> bool {
+    // Cheap pre-check before parsing the whole document.
+    if !(text.contains("\"cells\"") && text.contains("\"nbformat\"")) {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(text)
+        .is_ok_and(|v| v.get("cells").is_some_and(|c| c.is_array()) && v.get("nbformat").is_some())
 }
 
 fn contains_utf16(bytes: &[u8], needle: &str) -> bool {
@@ -113,9 +133,9 @@ fn sniff_text(bytes: &[u8]) -> Format {
     let head = t.get(..t.len().min(1024)).unwrap_or(t).to_ascii_lowercase();
     if head.starts_with("<!doctype html") || head.contains("<html") {
         Format::Html
-    } else if head.starts_with("<?xml") {
+    } else if head.starts_with("<?xml") || head.starts_with("<rss") || head.starts_with("<feed") {
         xml_kind(bytes)
-    } else if t.starts_with('{') && head.contains("\"cells\"") && t.contains("\"nbformat\"") {
+    } else if t.starts_with('{') && is_notebook(t) {
         Format::Ipynb
     } else if t.starts_with('{') || t.starts_with('[') {
         Format::Json
@@ -241,5 +261,21 @@ mod tests {
             Format::Json,
             "needs nbformat too"
         );
+        let nested = br#"{"report":{"cells":[],"nbformat":4},"message":"KEEP"}"#;
+        assert_eq!(
+            detect_format(nested, None),
+            Format::Json,
+            "keys must be top-level"
+        );
+        let commented =
+            br#"<?xml version="1.0"?><settings><!-- <feed> --><secret>KEEP</secret></settings>"#;
+        assert_eq!(detect_format(commented, None), Format::Xml);
+        let rss = br#"<?xml version="1.0"?><!-- x --><rss version="2.0"/>"#;
+        assert_eq!(detect_format(rss, None), Format::Rss);
+        assert_eq!(
+            detect_format(br#"<rss version="2.0"><channel/></rss>"#, None),
+            Format::Rss
+        );
+        assert_eq!(detect_format(b"<settings/>", Some("xml")), Format::Xml);
     }
 }

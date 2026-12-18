@@ -55,15 +55,17 @@ impl Converter for NativeBackend {
                 let (md, title) = super::rss::convert(input, opts)?;
                 (md, title, Vec::new())
             }
-            Format::Msg => {
-                let (md, title) = super::msg::convert(input, opts)?;
-                (md, title, Vec::new())
-            }
-            Format::Code => {
-                // anytomd picks the code-fence language from the extension.
-                let ext = ext_hint.map(|e| e.trim_start_matches('.').to_ascii_lowercase());
-                let ext = ext.filter(|e| crate::CODE_EXTENSIONS.contains(&e.as_str()));
-                office_and_text(input, format, ext.as_deref().unwrap_or("txt"), opts)?
+            Format::Msg => super::msg::convert(input, opts)?,
+            Format::Code | Format::Xml => {
+                // Kept verbatim in a fence: no reformatting, output ≈ input size.
+                let ext = match format {
+                    Format::Xml => "xml".to_string(),
+                    _ => ext_hint
+                        .map(|e| e.trim_start_matches('.').to_ascii_lowercase())
+                        .unwrap_or_default(),
+                };
+                let text = String::from_utf8_lossy(input);
+                (super::code::fence(&text, &ext), None, Vec::new())
             }
             _ => office_and_text(input, format, format.extension(), opts)?,
         };

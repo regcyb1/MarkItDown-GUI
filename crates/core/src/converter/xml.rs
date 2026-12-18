@@ -13,9 +13,16 @@ pub(crate) struct Elem {
     pub text: String,
     /// Index of the parent element, if any.
     pub parent: Option<usize>,
+    /// Byte range of the element's content (between its tags) in the source.
+    pub inner: (usize, usize),
 }
 
 impl Elem {
+    /// The element's raw content (child markup included), e.g. Atom XHTML bodies.
+    pub fn inner<'a>(&self, xml: &'a str) -> &'a str {
+        xml.get(self.inner.0..self.inner.1).unwrap_or("")
+    }
+
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
@@ -31,6 +38,7 @@ pub(crate) fn elements(xml: &str) -> Result<Vec<Elem>, String> {
     let mut stack: Vec<usize> = Vec::new();
     let local = |raw: &[u8]| String::from_utf8_lossy(raw).to_ascii_lowercase();
     loop {
+        let before = reader.buffer_position() as usize;
         let ev = reader.read_event().map_err(|e| e.to_string())?;
         match ev {
             Event::Start(ref e) | Event::Empty(ref e) => {
@@ -46,13 +54,17 @@ pub(crate) fn elements(xml: &str) -> Result<Vec<Elem>, String> {
                     el.attrs
                         .push((local(a.key.local_name().as_ref()), v.into_owned()));
                 }
+                let here = reader.buffer_position() as usize;
+                el.inner = (here, here);
                 out.push(el);
                 if matches!(ev, Event::Start(_)) {
                     stack.push(out.len() - 1);
                 }
             }
             Event::End(_) => {
-                stack.pop();
+                if let Some(i) = stack.pop() {
+                    out[i].inner.1 = before;
+                }
             }
             Event::Text(t) => push_text(&mut out, &stack, &t.decode().map_err(|e| e.to_string())?),
             Event::CData(t) => push_text(&mut out, &stack, &String::from_utf8_lossy(&t)),
@@ -91,5 +103,10 @@ mod tests {
         assert_eq!(e[1].text, "Fish & chips "); // external entity never resolved
         assert_eq!(e[2].text, "<p>hi</p>");
         assert_eq!(e[3].parent, Some(0));
+        assert_eq!(e[2].inner(x), "<![CDATA[<p>hi</p>]]>");
+        assert_eq!(
+            e[0].inner(x).len(),
+            x.find("</a:root>").unwrap() - x.find("<item").unwrap()
+        );
     }
 }
