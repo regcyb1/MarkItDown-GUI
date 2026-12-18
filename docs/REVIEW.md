@@ -2,53 +2,33 @@
 
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
-**Task:** T6.1 MCP server (`docdrop mcp`)
-**Round:** 2
-**Verdict:** APPROVE
+**Task:** T7.6 PDF tables
+**Round:** 1
+**Verdict:** CHANGES REQUESTED
 
 ## Checks run
 
-Re-reviewed `git show HEAD` (abdc8d1) against the round 1 findings. I re-ran every repro by piping JSON lines into `target/debug/docdrop mcp`.
+Reviewed `git diff task/T6.1-mcp...HEAD` (b56e36c). Built release CLIs for this branch and for `task/T6.1-mcp` (a detached worktree, since removed) and compared `--stdout --no-ocr` output byte for byte.
 
 | Check | Result |
 |---|---|
-| Root `cargo fmt --all -- --check` | PASS |
-| Root `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
-| Root `cargo test --workspace` | PASS: 2 CLI unit, 12 CLI integration (stdio test now includes a bad-UTF-8 line), 68 core, 6 parity, 8 doc tests |
-| Network-path inputs: `\\host\share\a.pdf`, `//host/share/a.pdf`, `file:////host/share/a.pdf`, `/net/host/a.pdf`, `file:///%2F%2Fhost/share/a.pdf` | All refused: `isError: true`, "Network paths are not supported…" |
-| `file://host/share/a.pdf` | Refused: "Only local files are supported, not files on "host"" |
-| Relative path `fixtures/csv/sample.csv` | Refused: "Give an absolute path…" |
-| `\xff\xfe` (not UTF-8) line | -32700 `parse error: not UTF-8`. The server keeps going, and the final `ping` (id 99) is answered |
-| `initialize` asking for `2099-01-01` | Replies `2025-06-18` |
-| `[1,2]` and `5` | -32600, id null |
-| `{"id":7}` with no method | -32600, id 7 |
-| Unknown tool | -32602 protocol error |
-| `file://<abs>` local CSV | Markdown table, `isError: false` |
-| Windows | Not run here. The `cfg(windows)` checks (`Prefix` other than Disk/VerbatimDisk refused; `file:///C:/x.pdf` → `C:/x.pdf`) were checked by reading the code. On Windows, `is_absolute()` also requires a prefix, so mixed-separator variants like `/\server\share` are refused as well |
-
-## Previous findings verified
-
-| Round 1 finding | Result |
-|---|---|
-| 1 BLOCKING: UNC / network paths | FIXED. `check_local` refuses `\\`, `//`, `/net/`, and `\\?\UNC\`. On Windows it also refuses any non-disk prefix. Percent-decoding happens before the check, so encoded slashes are caught (verified) |
-| 2 BLOCKING: `file://` on Windows; remote hosts | FIXED. A leading `/` before a drive letter is dropped, and any host other than empty/`localhost` is refused. There is a Windows-only unit test |
-| 3 Bad line kills the server | FIXED. `read_until` + `from_utf8`, bad lines get -32700, and the server exits only on EOF or a real I/O error. Covered in the integration test |
-| 4 Any protocol version accepted | FIXED. Supported list (`2025-06-18`, `2025-03-26`, `2024-11-05`), with fallback to the newest |
-| 5 JSON-RPC gaps | FIXED. -32600 for non-objects and for a missing method; -32602 for an unknown tool. Unit-tested |
-| 6 Large output, relative paths | FIXED. Output is capped at 1,000,000 chars with a note, and relative paths are refused |
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
+| `cargo test --workspace` | PASS: 12 CLI, 69 core unit, 6 parity, 8 doc tests |
+| Regression: `fixtures/pdf/{report,sample,mixed,scanned,scanned2}.pdf`, parent vs branch | Identical output |
+| `fixtures/pdf/tables.pdf`, parent vs branch | **Identical output.** The parent already emits the Markdown table |
+| Synthetic PDFs under `target/t76/` (not committed): two-column prose with column and header rules, bullets + HR + a boxed callout + numbered lines, zebra-fill table, borderless table, 40-page prose + grid tables | Identical output on both branches. No bogus tables: two-column prose, bullets and the boxed callout stay text. Zebra and **fully borderless** 3x4 tables both become Markdown tables |
+| Performance, 40-page PDF with 40 grid tables | 0.06 s on both branches |
 
 ## Findings
 
-No blocking findings.
+1. **BLOCKING: the code change does nothing, and the docs describe a feature that was already there.** pdf_oxide 0.3.78's `ConversionOptions::default()` already sets `extract_tables: true` (`pdf_oxide-0.3.78/src/converters/mod.rs:405`), so `extract_tables: true, ..Default::default()` changes no behaviour. Every output I compared is byte-identical to the parent's, `tables.pdf` included, so `ruled_table_becomes_markdown_table` would also pass on the parent. The HANDOFF ("turns on"), the CHANGELOG line ("PDF: ruled tables become Markdown tables") and the code comment all claim new behaviour. Fix: keep the line if you want the setting stated outright, but say in the comment that it is the default and is written out to pin it. Drop the CHANGELOG entry or reword it, for example "PDF table output covered by a fixture/test". Correct the HANDOFF.
+2. **BLOCKING: the T7.6 premise is wrong or unproven, and the task's acceptance is not addressed.** T7.6 says "`pdf_oxide` leaves borderless tables as text lines", and the HANDOFF repeats that borderless tables "still come out as text rows". Yet a plain borderless reportlab `Table` (no lines, no fill) comes out as a proper Markdown table on both branches (`target/t76/borderless.pdf` → `| Name | Qty | Price |…`). So nothing in this diff solves the task, and the claimed gap is not shown. Either produce a synthetic fixture that really fails (for example whitespace-aligned text drawn with `drawString` rather than a `Table`, or a multi-line cell layout) and fix it or file it as a new task, or rescope T7.6 to "verify and pin table extraction" and say so in TASKS/HANDOFF. Don't tick T7.6 as "borderless tables fixed" on the current evidence.
+3. **Minor: doc comment now attaches to the wrong const.** In `crates/core/tests/parity.rs`, `UPSTREAM_WRONG` was inserted between the `FLOORS` doc comment and `FLOORS`, so rustdoc merges both comments onto `UPSTREAM_WRONG` and `FLOORS` has none. Move `UPSTREAM_WRONG` and its comment above the `FLOORS` comment, or below `FLOORS`.
+4. **Minor: heading becomes bold, not `#`.** `tables.pdf` renders "Harvest Table" as `**Harvest Table**`, and the structure count shows `headings: 0`. This is the same on the parent, so it is not caused by this diff. The unit test could also assert the title text appears, so a future pdf_oxide change that drops it gets caught.
 
-**NIT:** the `/net/` check is a case-sensitive prefix match, so `/NET/…` or `/./net/…` would get past it on a case-insensitive volume. This doesn't matter on a default install: the `/net` automount is not enabled in `/etc/auto_master` on this Mac, and `/net` does not exist. If you want to harden it, compare against the path's normalised components instead of the raw string.
+## Notes (no action needed)
 
-## Scope and security check
-
-- Changes are confined to `crates/cli/src/mcp.rs` and its tests.
-- No new `unwrap`/`panic`; stdout carries only JSON-RPC replies.
-- The tool can only read local absolute paths, refuses network locations, and never writes outside core's temp dirs.
-
-## Summary
-
-APPROVE. All six round 1 findings are fixed and every repro was re-run. One cosmetic nit remains. Only `docs/REVIEW.md` was modified by this review.
+- **Parity skip list:** justified and narrow. It has one entry (`pdf`/`tables`), keyed on format+stem, with a reason. The similarity is 0.000 because MarkItDown scatters the cells one per line (see the golden), so the pdf floor (0.05) can't be met. Native behaviour is pinned by the unit test. The row still prints in the parity report, which is good.
+- **Test quality:** the exact-substring assertion (header, separator, first row) is a good pin against pdf_oxide upgrades. It does not prove anything this diff changed (finding 1).
+- **Fixture:** synthetic, small, and reproducible via `make_fixtures.py pdf_tables`. Fine.

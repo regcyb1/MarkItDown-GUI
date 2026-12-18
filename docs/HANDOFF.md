@@ -308,8 +308,10 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 
 **Task:** T7.6 PDF tables (ruled)   **Branch:** task/T7.6-pdf-tables   **Round:** 1
 
-- `pdf.rs`: `extract_tables: true` → ruled/grid tables become Markdown tables (MarkItDown scatters them one
-  cell per line). Borderless tables still come out as text rows (pdf_oxide's text fallback does not fire on
-  them) — left open in T7.6.
+- Round 2 (honest rescope after review): pdf_oxide 0.3.78 already defaults `extract_tables` to true, so the
+  `pdf.rs` line only *pins* it against upgrades. Reviewer confirmed ruled, zebra and simple borderless
+  reportlab tables already become Markdown tables, with no false positives (2-column prose, lists,
+  callouts) and no slowdown; MarkItDown scatters them one cell per line. Messy real-world borderless
+  tables are unverified → new task T7.13.
 - Fixture `pdf/tables.pdf` + golden; parity `UPSTREAM_WRONG` list skips the floor for that fixture
   (upstream output is wrong); unit test `ruled_table_becomes_markdown_table` pins ours.

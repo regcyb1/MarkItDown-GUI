@@ -12,9 +12,6 @@ use docdrop_core::{detect_format, ConvertOptions, Converter, NativeBackend};
 /// SPEC §4 "good parity" level (used by the helper tests).
 const THRESHOLD: f64 = 0.90;
 
-/// (fixture folder, minimum similarity, structure must equal the golden).
-/// Upstream's PDF/image output is the weaker one (`(cid:127)` bullets, split
-/// tables), so low PDF scores are expected; see ADR-007.
 /// Fixtures where MarkItDown's own output is wrong, so similarity to it is
 /// meaningless: (format, stem, why). Our behaviour there is pinned by unit tests.
 const UPSTREAM_WRONG: &[(&str, &str, &str)] = &[(
@@ -23,6 +20,9 @@ const UPSTREAM_WRONG: &[(&str, &str, &str)] = &[(
     "MarkItDown splits the ruled table into one cell per line; we emit a Markdown table",
 )];
 
+/// (fixture folder, minimum similarity, structure must equal the golden).
+/// Upstream's PDF/image output is the weaker one (`(cid:127)` bullets, split
+/// tables), so low PDF scores are expected; see ADR-007.
 const FLOORS: &[(&str, f64, bool)] = &[
     ("csv", 1.0, true),
     ("docx", 0.6, false),
