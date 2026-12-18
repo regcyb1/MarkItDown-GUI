@@ -13,6 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   non-Latin scripts.
 - `docdrop mcp`: MCP server (stdio) with a `convert_to_markdown` tool for AI apps; local files only.
 
+### Changed
+- Release builds are about a third smaller (thin LTO, one codegen unit, stripped symbols).
+
 ### Fixed
 - Never writes an empty `.md`; explains why a file produced no text.
 
