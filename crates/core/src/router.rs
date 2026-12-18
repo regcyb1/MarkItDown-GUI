@@ -1,7 +1,6 @@
 //! Picks a backend for each conversion and applies the input limits.
 
 use crate::converter::python::INSTALL_HINT;
-use crate::limits::{check_size, check_zip};
 use crate::{
     detect_format, BackendChoice, ConvertError, ConvertOptions, ConvertResult, Converter, Format,
     NativeBackend, PythonBackend,
@@ -17,18 +16,14 @@ pub struct Router {
 }
 
 impl Router {
-    /// Detect, check limits, pick a backend and convert.
+    /// Detect, pick a backend and convert (backends enforce the input limits).
     pub fn convert(
         &self,
         bytes: &[u8],
         ext_hint: Option<&str>,
         opts: &ConvertOptions,
     ) -> Result<ConvertResult, ConvertError> {
-        check_size(bytes.len() as u64, opts)?;
         let format = detect_format(bytes, ext_hint);
-        if format.is_zip() {
-            check_zip(bytes, opts)?;
-        }
         let backend = self.pick(format, opts.backend)?;
         tracing::debug!(%format, backend = backend.name(), "converting");
         backend.convert(bytes, format, ext_hint, opts)
@@ -152,6 +147,28 @@ mod tests {
             .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
             .unwrap();
         assert_eq!((out.backend_used, out.format), ("python", Format::Pdf));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prefixed_docx_through_python_is_still_zip_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fake");
+        std::fs::write(&p, "#!/bin/sh\necho converted\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/docx/sample.docx");
+        let mut data = b"PREAMBLE".to_vec();
+        data.extend(std::fs::read(fixture).unwrap());
+        let o = ConvertOptions {
+            max_unzipped_bytes: 1,
+            ..opts(BackendChoice::Python)
+        };
+        let e = router(p.to_str().unwrap())
+            .convert(&data, Some("docx"), &o)
+            .unwrap_err();
+        assert!(matches!(e, ConvertError::ZipTooLarge { .. }), "{e:?}");
     }
 
     #[test]

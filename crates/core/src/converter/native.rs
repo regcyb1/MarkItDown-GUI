@@ -1,5 +1,6 @@
 //! Pure-Rust backend, a thin wrapper around the `anytomd` crate.
 
+use crate::limits::validate;
 use crate::{ConvertError, ConvertOptions, ConvertResult, Converter, Format};
 
 /// Converts Office, CSV, JSON, HTML and text files without Python.
@@ -31,6 +32,7 @@ impl Converter for NativeBackend {
         if !self.supports(format) {
             return Err(ConvertError::UnsupportedFormat { format, hint: None });
         }
+        validate(input, format, opts)?;
         let options = anytomd::ConversionOptions {
             max_input_bytes: usize::try_from(opts.max_input_bytes).unwrap_or(usize::MAX),
             max_uncompressed_zip_bytes: usize::try_from(opts.max_unzipped_bytes)
@@ -110,6 +112,21 @@ mod tests {
             assert_eq!(r.backend_used, "native");
             assert!(r.markdown.contains(needle), "{rel}: {}", r.markdown);
         }
+    }
+
+    #[test]
+    fn direct_call_enforces_zip_limits() {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docx/sample.docx");
+        let bytes = std::fs::read(p).unwrap();
+        let opts = ConvertOptions {
+            max_zip_entries: 0,
+            ..Default::default()
+        };
+        let r = NativeBackend.convert(&bytes, Format::Docx, None, &opts);
+        assert!(
+            matches!(r, Err(ConvertError::TooManyZipEntries { .. })),
+            "{r:?}"
+        );
     }
 
     #[test]

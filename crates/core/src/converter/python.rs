@@ -4,9 +4,11 @@ use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::thread::{self, JoinHandle};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::limits::validate;
 use crate::{ConvertError, ConvertOptions, ConvertResult, Converter, Format};
 
 /// Advice shown when MarkItDown is missing.
@@ -69,6 +71,7 @@ impl Converter for PythonBackend {
         ext_hint: Option<&str>,
         opts: &ConvertOptions,
     ) -> Result<ConvertResult, ConvertError> {
+        validate(input, format, opts)?;
         let exe = self.locate().ok_or_else(Self::unavailable)?;
         let ext = match (format, ext_hint) {
             (Format::Unknown, Some(e)) => sanitize_ext(e),
@@ -109,45 +112,54 @@ struct Output {
     stderr: Vec<u8>,
 }
 
-/// Wait for `child`, killing it after `timeout`. Pipes are drained on threads
-/// so a chatty child cannot deadlock on a full pipe.
+/// Wait for `child` and its output, killing it once `timeout` passes.
+/// The deadline also covers reading the pipes, because a descendant process
+/// can keep them open after the child itself exits.
 fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<Output, ConvertError> {
+    let deadline = Instant::now() + timeout;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
-    let start = Instant::now();
+    let timed_out = |child: &mut Child| {
+        tracing::warn!("markitdown timed out after {:?}; killing", timeout);
+        let _ = child.kill();
+        let _ = child.wait();
+        ConvertError::Timeout {
+            secs: timeout.as_secs(),
+        }
+    };
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break s;
         }
-        if start.elapsed() >= timeout {
-            tracing::warn!("markitdown timed out after {:?}; killing", timeout);
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(ConvertError::Timeout {
-                secs: timeout.as_secs(),
-            });
+        if Instant::now() >= deadline {
+            return Err(timed_out(&mut child));
         }
         thread::sleep(Duration::from_millis(20));
     };
+    // shortcut: on timeout here, a descendant holding the pipes is not killed (no process-group kill); add one if MarkItDown starts spawning long-lived helpers.
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let (Ok(stdout), Ok(stderr)) = (stdout.recv_timeout(left()), stderr.recv_timeout(left()))
+    else {
+        return Err(timed_out(&mut child));
+    };
     Ok(Output {
         success: status.success(),
-        stdout: join(stdout),
-        stderr: join(stderr),
+        stdout,
+        stderr,
     })
 }
 
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> Option<JoinHandle<Vec<u8>>> {
-    pipe.map(|mut p| {
-        thread::spawn(move || {
-            let mut buf = Vec::new();
+/// Read a pipe to the end on a thread; the result arrives on the returned channel.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
             let _ = p.read_to_end(&mut buf);
-            buf
-        })
-    })
-}
-
-fn join(h: Option<JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    h.and_then(|h| h.join().ok()).unwrap_or_default()
+        }
+        let _ = tx.send(buf);
+    });
+    rx
 }
 
 fn last_line(stderr: &[u8]) -> String {
@@ -243,6 +255,35 @@ mod tests {
         let r = b.convert(b"x", Format::Pdf, None, &opts);
         assert!(matches!(r, Err(ConvertError::Timeout { secs: 1 })), "{r:?}");
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_covers_descendant_holding_pipes() {
+        let (_d, b) = fake("sleep 5 &\necho converted\nexit 0");
+        let opts = ConvertOptions {
+            timeout_secs: 1,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let r = b.convert(b"x", Format::Pdf, None, &opts);
+        assert!(matches!(r, Err(ConvertError::Timeout { secs: 1 })), "{r:?}");
+        assert!(start.elapsed() < Duration::from_secs(4));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_call_enforces_limits() {
+        let (_d, b) = fake("echo never");
+        let opts = ConvertOptions {
+            max_input_bytes: 1,
+            ..Default::default()
+        };
+        let r = b.convert(b"too big", Format::Txt, None, &opts);
+        assert!(
+            matches!(r, Err(ConvertError::InputTooLarge { .. })),
+            "{r:?}"
+        );
     }
 
     #[cfg(unix)]

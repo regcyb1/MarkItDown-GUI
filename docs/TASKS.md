@@ -39,6 +39,8 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [r] **T1.6 Router + public API** — `convert_file`, `convert_bytes`; Auto picks native when supported else python.
   *Accept:* tests for each `BackendChoice` path including "python unavailable" fallback message.
 
+- [ ] **T1.7 Nested archive guard** — MarkItDown recursively converts ZIPs; an inner archive's expansion is not bounded by our outer check. Recurse the zip check into entries that are themselves ZIPs (depth/size cap) or refuse nested archives on the python path.
+
 ## Phase 2 — CLI
 
 - [ ] **T2.1 CLI** — `docdrop <file|folder>... [-o DIR] [--backend auto|native|python] [--stdout]`; recursive folders; summary at end (converted / failed).

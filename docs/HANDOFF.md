@@ -4,7 +4,7 @@
 
 **Task:** T1.1–T1.6 — Core library (bundled phase; human gave full authority + asked for efficiency)
 **Branch:** task/T1-core
-**Round:** 1
+**Round:** 2
 
 ## What I changed
 - T1.1 `types.rs` (Format, BackendChoice, ConvertOptions + defaults, ConvertResult), `error.rs` (thiserror, user-friendly messages).
@@ -35,3 +35,4 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 
 ## Known gaps / follow-up tasks added to TASKS.md
 - Timeout/argv tests are unix-only (Windows CI covers missing-program path only).
+- Added T1.7: nested archives (zip inside zip) are only bounded by the outer limits; MarkItDown's ZIP converter recurses.

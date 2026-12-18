@@ -2,7 +2,25 @@
 
 use std::io::{self, Cursor, Read};
 
-use crate::{ConvertError, ConvertOptions};
+use crate::{ConvertError, ConvertOptions, Format};
+
+/// All input checks, run by every backend before converting.
+///
+/// Archive limits apply to anything that opens as a ZIP, not just detected
+/// DOCX/PPTX/XLSX: a ZIP with a prefix (or EPUB, plain .zip…) still unpacks
+/// inside MarkItDown.
+pub(crate) fn validate(
+    bytes: &[u8],
+    format: Format,
+    opts: &ConvertOptions,
+) -> Result<(), ConvertError> {
+    check_size(bytes.len() as u64, opts)?;
+    match zip::ZipArchive::new(Cursor::new(bytes)) {
+        Ok(_) => check_zip(bytes, opts),
+        Err(e) if format.is_zip() => Err(invalid(e)),
+        Err(_) => Ok(()),
+    }
+}
 
 /// Reject inputs larger than `opts.max_input_bytes`.
 pub(crate) fn check_size(size: u64, opts: &ConvertOptions) -> Result<(), ConvertError> {
@@ -38,8 +56,8 @@ pub(crate) fn check_zip(bytes: &[u8], opts: &ConvertOptions) -> Result<(), Conve
     for i in 0..archive.len() {
         let entry = archive.by_index(i).map_err(invalid)?;
         // Read at most one byte past the remaining budget.
-        let budget = limit - total + 1;
-        total += io::copy(&mut entry.take(budget), &mut io::sink())?;
+        let budget = limit.saturating_sub(total).saturating_add(1);
+        total = total.saturating_add(io::copy(&mut entry.take(budget), &mut io::sink())?);
         if total > limit {
             return Err(ConvertError::ZipTooLarge { limit });
         }
@@ -115,10 +133,34 @@ mod tests {
     }
 
     #[test]
+    fn max_limit_does_not_overflow() {
+        let o = ConvertOptions {
+            max_unzipped_bytes: u64::MAX,
+            ..Default::default()
+        };
+        assert!(check_zip(&make_zip(2, 1000), &o).is_ok());
+    }
+
+    #[test]
+    fn prefixed_zip_still_checked() {
+        let mut data = b"PREAMBLE".to_vec();
+        data.extend(make_zip(1, 8 * 1024 * 1024));
+        let o = ConvertOptions {
+            max_unzipped_bytes: 1024,
+            ..Default::default()
+        };
+        assert!(matches!(
+            validate(&data, Format::Unknown, &o),
+            Err(ConvertError::ZipTooLarge { .. })
+        ));
+        assert!(validate(b"plain text", Format::Txt, &o).is_ok());
+    }
+
+    #[test]
     fn small_zip_ok_and_garbage_invalid() {
         assert!(check_zip(&make_zip(3, 100), &ConvertOptions::default()).is_ok());
         assert!(matches!(
-            check_zip(b"PK\x03\x04junk", &ConvertOptions::default()),
+            validate(b"PK\x03\x04junk", Format::Docx, &ConvertOptions::default()),
             Err(ConvertError::InvalidDocument(_))
         ));
     }
