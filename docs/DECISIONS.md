@@ -41,3 +41,23 @@ Fork a crate only if we must patch it, and then upstream the patch.
 **Decision:** Tauri 2 (Rust backend, web UI). Plain HTML/CSS/TS or a light framework; agent proposes in T4.1.
 
 **Consequences:** Installers are small; UI is web tech, easy for agents to build and change.
+
+---
+
+## ADR-004 — Core API refinements (T1)
+**Status:** Proposed
+
+**Context:** SPEC §3 sketches the core API. Building it surfaced three gaps.
+
+**Decision:**
+- `Converter::convert` takes an extra `ext_hint: Option<&str>` so the python backend can give
+  MarkItDown the right extension for formats we classify as `Unknown` (images, audio, EPUB…).
+  The hint is sanitised to `[a-z0-9]{1,10}` before use in a temp file name.
+- `ConvertOptions` adds `max_unzipped_bytes` (500 MiB) and `max_zip_entries` (10 000) for the zip-bomb guard.
+  We check declared sizes, then decompress every entry with a running cap (headers can lie).
+- `Router { native, python }` is public so callers/tests can swap the MarkItDown executable.
+- `anytomd` is used with `default-features = false` (drops `reqwest`/async Gemini). It still pulls
+  `ureq` and `clap` unconditionally; we never call its Gemini describer, so no network happens.
+  Revisit if binary size matters (T5.1 target < 20 MB).
+
+**Consequences:** Slight deviation from SPEC signature; behaviour is otherwise as specified.

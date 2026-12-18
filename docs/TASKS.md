@@ -21,22 +21,22 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 1 — Core library
 
-- [ ] **T1.1 Types & errors** — `Format`, `BackendChoice`, `ConvertOptions` (with defaults), `ConvertResult`, `ConvertError` (thiserror).
+- [r] **T1.1 Types & errors** — `Format`, `BackendChoice`, `ConvertOptions` (with defaults), `ConvertResult`, `ConvertError` (thiserror).
   *Accept:* unit tests for defaults and error display messages.
 
-- [ ] **T1.2 Format detection** — `detect_format(bytes, ext_hint)` using magic bytes + extension; distinguish DOCX/PPTX/XLSX by ZIP contents.
+- [r] **T1.2 Format detection** — `detect_format(bytes, ext_hint)` using magic bytes + extension; distinguish DOCX/PPTX/XLSX by ZIP contents.
   *Accept:* tests with a fixture of each type, plus a renamed file (e.g. `.docx` that is really `.xlsx`).
 
-- [ ] **T1.3 Limits** — enforce `max_input_bytes`; zip-bomb guard (max total uncompressed size, max entries).
+- [r] **T1.3 Limits** — enforce `max_input_bytes`; zip-bomb guard (max total uncompressed size, max entries).
   *Accept:* tests that oversized input and a crafted zip bomb return the right errors without crashing.
 
-- [ ] **T1.4 Native backend** — wrap `anytomd`; implement `Converter` for its supported formats.
+- [r] **T1.4 Native backend** — wrap `anytomd`; implement `Converter` for its supported formats.
   *Accept:* converts each fixture; output non-empty; headings/tables present where expected.
 
-- [ ] **T1.5 Python backend** — subprocess `markitdown <path>`, no shell, timeout, availability check, friendly error when missing.
+- [r] **T1.5 Python backend** — subprocess `markitdown <path>`, no shell, timeout, availability check, friendly error when missing.
   *Accept:* tests skip cleanly (not fail) when `markitdown` isn't installed; timeout test with a fake slow command.
 
-- [ ] **T1.6 Router + public API** — `convert_file`, `convert_bytes`; Auto picks native when supported else python.
+- [r] **T1.6 Router + public API** — `convert_file`, `convert_bytes`; Auto picks native when supported else python.
   *Accept:* tests for each `BackendChoice` path including "python unavailable" fallback message.
 
 ## Phase 2 — CLI
