@@ -13,11 +13,11 @@ Conversion goes through a `Converter` trait with two backends:
 
 | Backend | What it is | Used for |
 |---|---|---|
-| `native` | Pure-Rust conversion (start with the `anytomd` crate; evaluate `markitdown` / `markdownify` crates) | DOCX, PPTX, XLSX, XLS, CSV, JSON, HTML, TXT |
-| `python` | Shells out to Microsoft's MarkItDown CLI (`markitdown`), if installed | PDF, audio, images, anything native can't do yet, and as the "gold standard" for tests |
+| `native` | Pure-Rust conversion (`anytomd` for Office/text, `pdf_oxide` for PDF, own EXIF reader for images) | DOCX, PPTX, XLSX, XLS, CSV, JSON, HTML, TXT, PDF, images |
+| `python` | Shells out to Microsoft's MarkItDown CLI (`markitdown`), if installed | Audio, legacy .doc/.ppt, anything native can't read, rescue when native fails, and the reference for tests |
 
-The router picks `native` when it supports the format, otherwise `python`, and the user can force either.
-Over time, formats move from `python` to `native` **only when parity tests pass** (see `docs/SPEC.md`).
+**Rust first** (owner decision, ADR-007): the router picks `native` whenever it supports the format,
+otherwise `python`, and the user can force either. Parity tests guard against native regressions.
 
 Full spec: `docs/SPEC.md` · Task board: `docs/TASKS.md` · How the two-agent loop works: `docs/LOOP.md`
 Architecture decisions: `docs/DECISIONS.md`

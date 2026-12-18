@@ -14,3 +14,23 @@ Rust dependencies:
 
 anytomd — https://github.com/developer0hye/anytomd-rs
 Licensed under the Apache License, Version 2.0.
+
+pdf_oxide — https://github.com/yfedoseev/pdf_oxide
+Licensed under MIT OR Apache-2.0.
+
+kamadak-exif — https://github.com/kamadak/exif-rs
+Copyright (c) 2016 KAMADA Ken'ichi. Licensed under the BSD 2-Clause License.
+
+imagesize — https://github.com/Roughsketch/imagesize
+Licensed under the MIT License.
+
+ocrs / rten — https://github.com/robertknight/ocrs , https://github.com/robertknight/rten
+Licensed under MIT OR Apache-2.0.
+
+image — https://github.com/image-rs/image
+Licensed under MIT OR Apache-2.0.
+
+OCR model files (models/text-detection.onnx, models/text-recognition.onnx), shipped unmodified
+as separate files:
+Ocrs models (https://github.com/robertknight/ocrs-models), trained on the HierText dataset by
+Google Research. Licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).

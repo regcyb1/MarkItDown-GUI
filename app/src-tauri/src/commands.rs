@@ -7,6 +7,7 @@ use docdrop_core::{
 };
 use pulldown_cmark::{html, Event, Options, Parser};
 use serde::Serialize;
+use tauri::Manager;
 
 /// What the UI needs to show for one converted file.
 #[derive(Debug, Serialize)]
@@ -35,9 +36,17 @@ async fn off_ui<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 
 /// Convert one file on a worker thread so the UI never blocks.
 #[tauri::command]
-pub async fn convert(path: String, backend_name: String) -> Result<ConvertResponse, String> {
+pub async fn convert(
+    app: tauri::AppHandle,
+    path: String,
+    backend_name: String,
+    ocr: bool,
+) -> Result<ConvertResponse, String> {
     let opts = ConvertOptions {
         backend: backend(&backend_name),
+        ocr,
+        // Bundled models (Linux packages put resources where core doesn't look).
+        ocr_models: app.path().resource_dir().ok().map(|d| d.join("models")),
         ..Default::default()
     };
     tauri::async_runtime::spawn_blocking(move || convert_file(Path::new(&path), &opts))
@@ -178,7 +187,7 @@ mod tests {
     fn expand_paths_walks_folders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
-        for f in ["a.docx", "sub/b.csv", "c.md", "d.png"] {
+        for f in ["a.docx", "sub/b.csv", "c.md", "d.mp3"] {
             std::fs::write(dir.path().join(f), "x").unwrap();
         }
         let got = expand(vec![dir.path().display().to_string()]);

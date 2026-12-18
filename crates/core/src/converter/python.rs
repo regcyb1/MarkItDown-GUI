@@ -74,7 +74,7 @@ impl Converter for PythonBackend {
         validate(input, format, opts)?;
         let exe = self.locate().ok_or_else(Self::unavailable)?;
         let ext = match (format, ext_hint) {
-            (Format::Unknown, Some(e)) => sanitize_ext(e),
+            (Format::Unknown | Format::Image, Some(e)) => sanitize_ext(e),
             _ => format.extension().to_string(),
         };
         // Dedicated temp dir; removed (with the file) when `dir` drops.

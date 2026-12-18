@@ -44,7 +44,7 @@ fn folder_recursive_into_output_dir() {
     fs::copy(fixture("docx/sample.docx"), src.path().join("a.docx")).unwrap();
     fs::copy(fixture("xlsx/sample.xlsx"), src.path().join("sub/b.xlsx")).unwrap();
     fs::write(src.path().join("old.md"), "ignored").unwrap();
-    fs::write(src.path().join("pic.png"), "ignored").unwrap();
+    fs::write(src.path().join("song.mp3"), "ignored").unwrap();
     docdrop()
         .arg(src.path())
         .args(["-o"])
@@ -59,7 +59,7 @@ fn folder_recursive_into_output_dir() {
         .unwrap()
         .contains("Banana"));
     assert!(!out.path().join("old.md").exists());
-    assert!(!out.path().join("pic.md").exists());
+    assert!(!out.path().join("song.md").exists());
 }
 
 #[test]
@@ -142,5 +142,20 @@ fn symlinked_output_never_overwrites_input() {
     assert_eq!(
         fs::read(&src).unwrap(),
         fs::read(fixture("csv/sample.csv")).unwrap()
+    );
+}
+
+#[test]
+fn no_ocr_flag_skips_image_text() {
+    let out = docdrop()
+        .arg(fixture("png/scan.png"))
+        .args(["--stdout", "--no-ocr"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "ImageSize: 1000x300\n"
     );
 }

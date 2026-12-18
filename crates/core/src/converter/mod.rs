@@ -1,6 +1,8 @@
 //! The [`Converter`] trait and its backends.
 
+mod image;
 pub mod native;
+mod pdf;
 pub mod python;
 
 use crate::{ConvertError, ConvertOptions, ConvertResult, Format};

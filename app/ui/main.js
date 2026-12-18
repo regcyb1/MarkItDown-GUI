@@ -10,7 +10,7 @@ const CONCURRENCY = 2;
 
 // ---- settings (persisted in the webview's localStorage) ----
 const settings = Object.assign(
-  { out: "same", outputDir: null, backend: "auto", watchOn: false, watchDir: null },
+  { out: "same", outputDir: null, backend: "auto", ocr: true, watchOn: false, watchDir: null },
   JSON.parse(localStorage.getItem("docdrop.settings") || "{}"),
 );
 const saveSettings = () => localStorage.setItem("docdrop.settings", JSON.stringify(settings));
@@ -65,7 +65,11 @@ async function convertItem(item) {
   item.error = null;
   renderQueue();
   try {
-    item.result = await invoke("convert", { path: item.path, backendName: settings.backend });
+    item.result = await invoke("convert", {
+      path: item.path,
+      backendName: settings.backend,
+      ocr: settings.ocr,
+    });
     item.status = "done";
     if (item.autoSave) await saveItem(item, { quiet: true });
     if (selectedId === null) selectedId = item.id;
@@ -190,6 +194,7 @@ function renderSettings() {
   document.querySelector(`input[name="out"][value="${settings.out}"]`).checked = true;
   $("output-path").textContent = settings.outputDir || "(none)";
   $("backend").value = settings.backend;
+  $("ocr-on").checked = settings.ocr;
   $("watch-on").checked = settings.watchOn;
   $("watch-path").textContent = settings.watchDir || "(none)";
 }
@@ -269,6 +274,10 @@ function wire() {
     settings.backend = e.target.value;
     saveSettings();
   };
+  $("ocr-on").onchange = (e) => {
+    settings.ocr = e.target.checked;
+    saveSettings();
+  };
   $("watch-on").onchange = async (e) => {
     settings.watchOn = e.target.checked;
     if (settings.watchOn && !settings.watchDir) {
@@ -295,6 +304,8 @@ function wire() {
     if (t === "drop") addPaths(e.payload.paths);
   });
   listen("watch-file", (e) => addPaths([e.payload], { autoSave: true }));
+  // Menu-bar / tray menu: "Convert Files…" and "Convert Folder…".
+  listen("tray-pick", (e) => (e.payload === "folder" ? $("add-folder") : $("add-files")).click());
 
   document.addEventListener("keydown", (e) => {
     const mod = e.ctrlKey || e.metaKey;

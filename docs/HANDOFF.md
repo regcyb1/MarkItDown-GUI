@@ -160,3 +160,59 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 | 2 stale preview paints wrong document | Fixed. `ui/latest.js` guard: each `renderPreview` takes a token; HTML is applied only if still current. Node test `app/tests/latest.test.js` (`npm test`) reproduces render A → Clear → A resolves. |
 | 3 failed watch switch leaves old watcher | Fixed. `replace()` drops the old watcher before creating the new one; failure leaves none, matching the UI's "off". Test `failed_switch_stops_previous_watcher`. |
 | S settings `[hidden]` overridden | Fixed: `[hidden] { display: none !important; }`. |
+
+---
+
+**Task:** T7.1–T7.3 — Rust first (owner request)   **Branch:** task/T7-rust-first   **Round:** 1
+
+## What I changed
+- `converter/pdf.rs`: `pdf_oxide` → Markdown (headings detected), `catch_unwind` around the parser, warning when no text (scanned).
+- `converter/image.rs`: `ImageSize` (`imagesize`) + EXIF (`kamadak-exif`): ImageDescription, Artist, DateTimeOriginal,
+  CreateDate, GPSPosition (exiftool format). `Format::Image`; detection by magic bytes (PNG/JPEG/GIF/WebP/TIFF; BMP needs `.bmp`).
+- `native.rs` dispatches PDF/Image/else-anytomd; supports everything but `Unknown`.
+- Router: Auto = native whenever supported; python for `Unknown`, or rescue on native `ConversionFailed` (adds warning).
+- Parity: per-format floors (ADR-007). New fixtures: `pdf/report.pdf` (headings, list, table, 2 pages), `jpg/sample.jpg`
+  (EXIF + GPS), `png/sample.png`; goldens via MarkItDown 0.1.10 + exiftool.
+- Folder/app extension list includes images. UI banner/README/AGENTS/NOTICE updated.
+
+## Checks
+- [x] root fmt/clippy/test  - [x] app clippy/test (7) + npm test  - [x] `tauri build --debug`
+
+## Decisions
+- ADR-007 (Accepted by owner). ADR-005 superseded.
+
+## Known gaps
+- No Codex review yet: Codex hit its usage limit (resets ~1:05 PM). Review pending.
+- T7.4 OCR, T7.5 more formats, T7.6 PDF tables, T7.7 native resource guard, T7.8 binary size added.
+
+---
+
+**Task:** T7.4 OCR + T7.9 menu-bar icon   **Branch:** task/T7-rust-first   **Round:** 1
+
+## What I changed
+- `crates/core/src/ocr.rs`: model search, cached `ocrs` engine, `read_text` (size limits, panic-safe), `decode`
+  (alloc limit), `OcrDescriber` for anytomd. `ConvertOptions { ocr: true, ocr_models: None }`.
+- Images: `## Text in image`. PDF: per-page text + OCR of page images (scanned page → OCR is the body).
+  DOCX/PPTX/XLSX pictures: OCR → alt text (not .xls: anytomd bug, T7.10).
+- CLI `--no-ocr` (convert + watch). App: OCR checkbox (persisted), models bundled as resources.
+- `scripts/fetch_ocr_models.sh` (SHA-256 checked), CI fetches models. Fixtures: `png/scan.png`,
+  `pdf/scanned.pdf`, `pdf/mixed.pdf`, `docx/poster.docx` (+ goldens; parity runs with OCR off).
+- App tray: `app/src-tauri/src/tray.rs` — menu-bar template icon; menu Open / Convert Files… / Convert Folder… / Quit.
+  Closing the window hides it (stays in menu bar, watch keeps running); Dock click reopens.
+
+## Checks
+- [x] root fmt/clippy/test (OCR tests run when models present; skip otherwise)  - [x] app clippy/test + npm test
+- [x] release `.app` built with models in `Contents/Resources/models`; launched OK.
+
+## Known gaps
+- Tray menu not verified visually (computer-use locked by another session); human should check the menu bar.
+- Release .app 39 MB (> 20 MB target) → T7.8.
+
+### Round 2 (fixes for REVIEW round 1)
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `RunEvent::Reopen` macOS-only → Win/Linux build break | `#[cfg(target_os = "macos")]` on the handler (`app/src-tauri/src/main.rs`). App CI job (ubuntu) added on `task/T5-release`. |
+| 2 | Office OCR unbounded (per placement) | `OcrDescriber` caches by image bytes and caps distinct images at `MAX_OCR_IMAGES` (300, shared with PDF); over-budget → one warning. Test `describer_caches_and_caps_images`. 200-placement DOCX: 39 s → 0.23 s. |
+| 3 | Linux packages: models not found | App passes `resource_dir()/models` as `ocr_models`. |
+| 4 | Windows tray left click opens window + menu | `show_menu_on_left_click(cfg!(target_os = "macos"))`. |
+| 5 | Corrupt models reported as "missing" in Office | Describer carries the real reason; `office_warnings` shows it. |

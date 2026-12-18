@@ -1,9 +1,13 @@
-//! Pure-Rust backend, a thin wrapper around the `anytomd` crate.
+//! Pure-Rust backend: `anytomd` for Office/text formats, `pdf_oxide` for PDF,
+//! and our own image metadata reader.
+
+use std::sync::Arc;
 
 use crate::limits::validate;
+use crate::ocr::{self, OcrDescriber};
 use crate::{ConvertError, ConvertOptions, ConvertResult, Converter, Format};
 
-/// Converts Office, CSV, JSON, HTML and text files without Python.
+/// Converts Office, CSV, JSON, HTML, text, PDF and image files without Python.
 ///
 /// ```
 /// use docdrop_core::{Converter, ConvertOptions, Format, NativeBackend};
@@ -19,7 +23,7 @@ impl Converter for NativeBackend {
     }
 
     fn supports(&self, format: Format) -> bool {
-        !matches!(format, Format::Pdf | Format::Unknown)
+        format != Format::Unknown
     }
 
     fn convert(
@@ -33,10 +37,51 @@ impl Converter for NativeBackend {
             return Err(ConvertError::UnsupportedFormat { format, hint: None });
         }
         validate(input, format, opts)?;
+        let (markdown, title, warnings) = match format {
+            Format::Pdf => {
+                let (md, w) = super::pdf::convert(input, opts)?;
+                (md, None, w)
+            }
+            Format::Image => {
+                let (md, w) = super::image::convert(input, opts)?;
+                (md, None, w)
+            }
+            _ => office_and_text(input, format, opts)?,
+        };
+        Ok(ConvertResult {
+            markdown,
+            title,
+            format,
+            backend_used: "native",
+            warnings,
+        })
+    }
+}
+
+/// Everything else goes through `anytomd`.
+fn office_and_text(
+    input: &[u8],
+    format: Format,
+    opts: &ConvertOptions,
+) -> Result<(String, Option<String>, Vec<String>), ConvertError> {
+    {
+        // Pictures inside DOCX/PPTX/XLSX get their OCR text as alt text. Only for
+        // zip formats: anytomd fails on legacy .xls when a describer is set.
+        let engine = if format.is_zip() {
+            ocr::engine(opts)
+        } else {
+            Ok(None)
+        };
+        let describer: Option<Arc<dyn anytomd::ImageDescriber>> = match engine {
+            Ok(None) => None,
+            Ok(Some(e)) => Some(Arc::new(OcrDescriber::new(Ok(e)))),
+            Err(problem) => Some(Arc::new(OcrDescriber::new(Err(problem)))),
+        };
         let options = anytomd::ConversionOptions {
             max_input_bytes: usize::try_from(opts.max_input_bytes).unwrap_or(usize::MAX),
             max_uncompressed_zip_bytes: usize::try_from(opts.max_unzipped_bytes)
                 .unwrap_or(usize::MAX),
+            image_describer: describer,
             ..Default::default()
         };
         let r = anytomd::convert_bytes(input, format.extension(), &options).map_err(|e| {
@@ -45,14 +90,33 @@ impl Converter for NativeBackend {
                 message: e.to_string(),
             }
         })?;
-        Ok(ConvertResult {
-            markdown: r.markdown,
-            title: r.title,
-            format,
-            backend_used: "native",
-            warnings: r.warnings.into_iter().map(|w| w.message).collect(),
-        })
+        Ok((r.markdown, r.title, office_warnings(r.warnings)))
     }
+}
+
+/// Drop "no text in picture" notes; collapse "OCR unavailable" and "too many
+/// images" into one warning each.
+fn office_warnings(raw: Vec<anytomd::ConversionWarning>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in raw {
+        if w.message.contains(ocr::NO_TEXT) {
+            continue;
+        }
+        let msg = if let Some(i) = w.message.find(ocr::NO_MODELS) {
+            w.message[i + ocr::NO_MODELS.len()..].to_string()
+        } else if w.message.contains(ocr::OVER_BUDGET) {
+            format!(
+                "Only the first {} images were read with OCR.",
+                ocr::MAX_OCR_IMAGES
+            )
+        } else {
+            w.message
+        };
+        if !out.contains(&msg) {
+            out.push(msg);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -130,8 +194,56 @@ mod tests {
     }
 
     #[test]
-    fn rejects_pdf() {
-        let r = NativeBackend.convert(b"%PDF-1.4", Format::Pdf, None, &ConvertOptions::default());
+    fn pdf_and_image_are_native() {
+        assert_eq!(
+            convert("pdf/sample.pdf", Format::Pdf).backend_used,
+            "native"
+        );
+        assert!(convert("png/sample.png", Format::Image)
+            .markdown
+            .starts_with("ImageSize:"));
+    }
+
+    #[test]
+    fn docx_picture_gets_ocr_alt_text() {
+        if crate::ocr::tests::test_engine().is_none() {
+            return;
+        }
+        let md = convert("docx/poster.docx", Format::Docx).markdown;
+        assert!(
+            md.contains("![Scanned Notice The library opens at nine."),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn office_warning_cleanup() {
+        let w = |m: &str| anytomd::ConversionWarning {
+            code: anytomd::WarningCode::SkippedElement,
+            message: m.into(),
+            location: None,
+        };
+        let out = office_warnings(vec![
+            w(&format!("x: {}", ocr::NO_TEXT)),
+            w(&format!("a: {}{}", ocr::NO_MODELS, ocr::MODELS_MISSING)),
+            w(&format!("b: {}{}", ocr::NO_MODELS, ocr::MODELS_MISSING)),
+            w(&format!("c: {}", ocr::OVER_BUDGET)),
+            w(&format!("d: {}", ocr::OVER_BUDGET)),
+            w("real problem"),
+        ]);
+        assert_eq!(
+            out,
+            [
+                ocr::MODELS_MISSING.to_string(),
+                "Only the first 300 images were read with OCR.".into(),
+                "real problem".into()
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        let r = NativeBackend.convert(b"??", Format::Unknown, None, &ConvertOptions::default());
         assert!(matches!(r, Err(ConvertError::UnsupportedFormat { .. })));
     }
 }

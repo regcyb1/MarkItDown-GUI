@@ -35,6 +35,9 @@ struct Cli {
     /// Print Markdown to standard output instead of writing files.
     #[arg(long, conflicts_with = "output")]
     stdout: bool,
+    /// Don't read text inside images and scanned PDF pages (faster).
+    #[arg(long)]
+    no_ocr: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -49,6 +52,9 @@ enum Command {
         /// Which converter to use.
         #[arg(long, value_enum, default_value_t = Backend::Auto)]
         backend: Backend,
+        /// Don't read text inside images and scanned PDF pages (faster).
+        #[arg(long)]
+        no_ocr: bool,
     },
 }
 
@@ -82,7 +88,8 @@ fn main() -> ExitCode {
             dir,
             output,
             backend,
-        }) => watch::run(&dir, output.as_deref(), options(backend)).map(|()| true),
+            no_ocr,
+        }) => watch::run(&dir, output.as_deref(), options(backend, no_ocr)).map(|()| true),
         None => run(cli),
     };
     match result {
@@ -101,10 +108,7 @@ fn run(cli: Cli) -> Result<bool> {
     if jobs.is_empty() {
         bail!("no supported files found");
     }
-    let opts = ConvertOptions {
-        backend: cli.backend.into(),
-        ..Default::default()
-    };
+    let opts = options(cli.backend, cli.no_ocr);
     let (mut ok, mut failed) = (0usize, 0usize);
     for job in &jobs {
         match convert_one(job, &cli, &opts) {
@@ -143,9 +147,10 @@ fn convert_one(job: &Job, cli: &Cli, opts: &ConvertOptions) -> Result<String> {
     ))
 }
 
-fn options(backend: Backend) -> ConvertOptions {
+fn options(backend: Backend, no_ocr: bool) -> ConvertOptions {
     ConvertOptions {
         backend: backend.into(),
+        ocr: !no_ocr,
         ..Default::default()
     }
 }
