@@ -35,9 +35,14 @@ async fn off_ui<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 
 /// Convert one file on a worker thread so the UI never blocks.
 #[tauri::command]
-pub async fn convert(path: String, backend_name: String) -> Result<ConvertResponse, String> {
+pub async fn convert(
+    path: String,
+    backend_name: String,
+    ocr: bool,
+) -> Result<ConvertResponse, String> {
     let opts = ConvertOptions {
         backend: backend(&backend_name),
+        ocr,
         ..Default::default()
     };
     tauri::async_runtime::spawn_blocking(move || convert_file(Path::new(&path), &opts))

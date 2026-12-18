@@ -1,7 +1,10 @@
 //! Pure-Rust backend: `anytomd` for Office/text formats, `pdf_oxide` for PDF,
 //! and our own image metadata reader.
 
+use std::sync::Arc;
+
 use crate::limits::validate;
+use crate::ocr::{self, OcrDescriber};
 use crate::{ConvertError, ConvertOptions, ConvertResult, Converter, Format};
 
 /// Converts Office, CSV, JSON, HTML, text, PDF and image files without Python.
@@ -36,10 +39,13 @@ impl Converter for NativeBackend {
         validate(input, format, opts)?;
         let (markdown, title, warnings) = match format {
             Format::Pdf => {
-                let (md, w) = super::pdf::convert(input)?;
+                let (md, w) = super::pdf::convert(input, opts)?;
                 (md, None, w)
             }
-            Format::Image => (super::image::convert(input)?, None, Vec::new()),
+            Format::Image => {
+                let (md, w) = super::image::convert(input, opts)?;
+                (md, None, w)
+            }
             _ => office_and_text(input, format, opts)?,
         };
         Ok(ConvertResult {
@@ -59,10 +65,23 @@ fn office_and_text(
     opts: &ConvertOptions,
 ) -> Result<(String, Option<String>, Vec<String>), ConvertError> {
     {
+        // Pictures inside DOCX/PPTX/XLSX get their OCR text as alt text. Only for
+        // zip formats: anytomd fails on legacy .xls when a describer is set.
+        let engine = if format.is_zip() {
+            ocr::engine(opts)
+        } else {
+            Ok(None)
+        };
+        let describer: Option<Arc<dyn anytomd::ImageDescriber>> = match engine {
+            Ok(None) => None,
+            Ok(Some(e)) => Some(Arc::new(OcrDescriber(Some(e)))),
+            Err(_) => Some(Arc::new(OcrDescriber(None))),
+        };
         let options = anytomd::ConversionOptions {
             max_input_bytes: usize::try_from(opts.max_input_bytes).unwrap_or(usize::MAX),
             max_uncompressed_zip_bytes: usize::try_from(opts.max_unzipped_bytes)
                 .unwrap_or(usize::MAX),
+            image_describer: describer,
             ..Default::default()
         };
         let r = anytomd::convert_bytes(input, format.extension(), &options).map_err(|e| {
@@ -71,12 +90,27 @@ fn office_and_text(
                 message: e.to_string(),
             }
         })?;
-        Ok((
-            r.markdown,
-            r.title,
-            r.warnings.into_iter().map(|w| w.message).collect(),
-        ))
+        Ok((r.markdown, r.title, office_warnings(r.warnings)))
     }
+}
+
+/// Drop "no text in picture" notes; collapse "models missing" into one warning.
+fn office_warnings(raw: Vec<anytomd::ConversionWarning>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for w in raw {
+        if w.message.contains(ocr::NO_TEXT) {
+            continue;
+        }
+        let msg = if w.message.contains(ocr::NO_MODELS) {
+            ocr::MODELS_MISSING.to_string()
+        } else {
+            w.message
+        };
+        if !out.contains(&msg) {
+            out.push(msg);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -162,6 +196,37 @@ mod tests {
         assert!(convert("png/sample.png", Format::Image)
             .markdown
             .starts_with("ImageSize:"));
+    }
+
+    #[test]
+    fn docx_picture_gets_ocr_alt_text() {
+        if crate::ocr::tests::test_engine().is_none() {
+            return;
+        }
+        let md = convert("docx/poster.docx", Format::Docx).markdown;
+        assert!(
+            md.contains("![Scanned Notice The library opens at nine."),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn office_warning_cleanup() {
+        let w = |m: &str| anytomd::ConversionWarning {
+            code: anytomd::WarningCode::SkippedElement,
+            message: m.into(),
+            location: None,
+        };
+        let out = office_warnings(vec![
+            w(&format!("x: {}", ocr::NO_TEXT)),
+            w(&format!("a: {}", ocr::NO_MODELS)),
+            w(&format!("b: {}", ocr::NO_MODELS)),
+            w("real problem"),
+        ]);
+        assert_eq!(
+            out,
+            [ocr::MODELS_MISSING.to_string(), "real problem".into()]
+        );
     }
 
     #[test]

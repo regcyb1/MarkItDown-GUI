@@ -126,3 +126,24 @@ and splits tables into single cells. Upstream images = exiftool metadata + optio
 
 **Not done (tasks added):** OCR for scanned PDFs/images (T7.4, e.g. `ocrs`, needs bundled model files);
 LLM image captions (v2, needs network + key); IPTC/XMP title/keywords for images.
+
+---
+
+## ADR-008 — OCR in Rust with ocrs (T7.4)
+**Status:** Accepted (owner asked for OCR in Rust)
+
+**Decision:**
+- `ocrs` + `rten` (pure Rust, MIT/Apache). Models are ONNX files fetched once by
+  `scripts/fetch_ocr_models.sh` (SHA-256 checked) into `models/` (git-ignored) and bundled with the app.
+  **No download at runtime.** Search order: `ConvertOptions::ocr_models`, `$DOCDROP_OCR_MODELS`,
+  `models/` next to the exe, macOS `Resources/models`, `../share/docdrop/models`, dev checkout.
+- Uses: images (`## Text in image`), PDF pages (scanned page → OCR text is the page; mixed page →
+  `**Text in image:**` block), pictures inside DOCX/PPTX/XLSX (OCR text becomes alt text via anytomd's
+  `ImageDescriber`). On by default; `--no-ocr` / app toggle.
+- Limits: images > 40 MP skipped, < 16 px skipped, 300 images per PDF, decode alloc cap 512 MB, engine panics caught.
+- Models missing → conversion still works, one warning explains how to install them.
+- Parity runs with OCR off (upstream has none).
+- Dev/test builds optimise all dependencies (`opt-level = 3`): rten is ~100× slower unoptimised.
+
+**Licence:** model weights are CC BY-SA 4.0 (trained on HierText). We redistribute them unmodified with
+the required attribution in NOTICE; our code stays MIT. Release CLI/app size grows by the ~12 MB of models.

@@ -130,8 +130,34 @@ def images():
     Image.new("RGBA", (32, 16), (0, 0, 0, 0)).save(OUT / "png" / "sample.png")
 
 
+def scans():
+    """Text rendered as pictures, for OCR tests."""
+    from PIL import Image, ImageDraw, ImageFont
+    from reportlab.pdfgen import canvas
+    font = ImageFont.load_default(size=36)
+    img = Image.new("RGB", (1000, 300), "white")
+    d = ImageDraw.Draw(img)
+    for y, line in [(40, "Scanned Notice"), (120, "The library opens at nine."),
+                    (200, "Bring your own pencil.")]:
+        d.text((40, y), line, fill="black", font=font)
+    img.save(OUT / "png" / "scan.png")
+    c = canvas.Canvas(str(OUT / "pdf" / "scanned.pdf"), pagesize=A4)  # image only
+    c.drawImage(str(OUT / "png" / "scan.png"), 50, 500, width=500, height=150)
+    c.save()
+    c = canvas.Canvas(str(OUT / "pdf" / "mixed.pdf"), pagesize=A4)    # text + image
+    c.setFont("Helvetica", 14)
+    c.drawString(72, 780, "Real text heading line")
+    c.drawImage(str(OUT / "png" / "scan.png"), 50, 500, width=500, height=150)
+    c.save()
+    d = Document()
+    d.add_heading("Poster Notes", level=1)
+    d.add_paragraph("The poster below is a picture.")
+    d.add_picture(str(OUT / "png" / "scan.png"))
+    d.save(OUT / "docx" / "poster.docx")
+
+
 if __name__ == "__main__":
     for d in ["docx", "pptx", "xlsx", "xls", "csv", "json", "html", "txt", "pdf", "jpg", "png"]:
         (OUT / d).mkdir(parents=True, exist_ok=True)
-    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images()
+    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images(); scans()
     print("fixtures written to", OUT)

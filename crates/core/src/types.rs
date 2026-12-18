@@ -116,6 +116,11 @@ pub struct ConvertOptions {
     pub max_zip_entries: usize,
     /// Python backend timeout in seconds. Default 120.
     pub timeout_secs: u64,
+    /// Read text in images and scanned PDF pages (native backend). Default on.
+    pub ocr: bool,
+    /// Folder with the OCR model files; `None` = search the usual places
+    /// (see [`crate::find_ocr_models`]).
+    pub ocr_models: Option<std::path::PathBuf>,
 }
 
 impl Default for ConvertOptions {
@@ -126,6 +131,8 @@ impl Default for ConvertOptions {
             max_unzipped_bytes: 500 * 1024 * 1024,
             max_zip_entries: 10_000,
             timeout_secs: 120,
+            ocr: true,
+            ocr_models: None,
         }
     }
 }
@@ -157,6 +164,8 @@ mod tests {
         assert_eq!(o.max_unzipped_bytes, 524_288_000);
         assert_eq!(o.max_zip_entries, 10_000);
         assert_eq!(o.timeout_secs, 120);
+        assert!(o.ocr);
+        assert_eq!(o.ocr_models, None);
     }
 
     #[test]

@@ -144,3 +144,18 @@ fn symlinked_output_never_overwrites_input() {
         fs::read(fixture("csv/sample.csv")).unwrap()
     );
 }
+
+#[test]
+fn no_ocr_flag_skips_image_text() {
+    let out = docdrop()
+        .arg(fixture("png/scan.png"))
+        .args(["--stdout", "--no-ocr"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "ImageSize: 1000x300\n"
+    );
+}

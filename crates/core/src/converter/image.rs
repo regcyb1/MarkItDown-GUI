@@ -1,14 +1,34 @@
-//! Native image → Markdown: pixel size plus EXIF metadata, the same fields
-//! MarkItDown reads with exiftool, but without any external program.
+//! Native image → Markdown: pixel size plus EXIF metadata (the same fields
+//! MarkItDown reads with exiftool, without any external program), then any
+//! text in the picture via OCR.
 
 use std::io::Cursor;
 
 use exif::{In, Tag, Value};
 
-use crate::ConvertError;
+use crate::{ocr, ConvertError, ConvertOptions};
+
+/// Metadata lines plus a "Text in image" section; second value = warnings.
+pub(crate) fn convert(
+    data: &[u8],
+    opts: &ConvertOptions,
+) -> Result<(String, Vec<String>), ConvertError> {
+    let mut md = metadata(data)?;
+    let mut warnings = Vec::new();
+    match ocr::engine(opts) {
+        Ok(None) => {}
+        Ok(Some(engine)) => match ocr::decode(data).and_then(|img| ocr::read_text(&engine, &img)) {
+            Ok(text) if !text.is_empty() => md.push_str(&format!("\n## Text in image\n\n{text}\n")),
+            Ok(_) => {}
+            Err(e) => warnings.push(format!("Could not read text in the image: {e}")),
+        },
+        Err(warning) => warnings.push(warning),
+    }
+    Ok((md, warnings))
+}
 
 /// `Key: value` lines, like MarkItDown's image output.
-pub(crate) fn convert(data: &[u8]) -> Result<String, ConvertError> {
+fn metadata(data: &[u8]) -> Result<String, ConvertError> {
     let size =
         imagesize::blob_size(data).map_err(|e| ConvertError::InvalidDocument(e.to_string()))?;
     let mut md = format!("ImageSize: {}x{}\n", size.width, size.height);
@@ -73,7 +93,7 @@ mod tests {
 
     #[test]
     fn jpeg_with_exif() {
-        let md = convert(&fixture("jpg/sample.jpg")).unwrap();
+        let md = metadata(&fixture("jpg/sample.jpg")).unwrap();
         assert_eq!(
             md,
             "ImageSize: 64x48\nImageDescription: A blue test square\nArtist: DocDrop Fixtures\n\
@@ -85,7 +105,7 @@ mod tests {
     #[test]
     fn png_without_exif() {
         assert_eq!(
-            convert(&fixture("png/sample.png")).unwrap(),
+            metadata(&fixture("png/sample.png")).unwrap(),
             "ImageSize: 32x16\n"
         );
     }
@@ -93,7 +113,7 @@ mod tests {
     #[test]
     fn truncated_image_is_invalid() {
         assert!(matches!(
-            convert(b"\x89PNG\r\n\x1a\n"),
+            metadata(b"\x89PNG\r\n\x1a\n"),
             Err(ConvertError::InvalidDocument(_))
         ));
     }

@@ -7,6 +7,7 @@ ready to paste into Claude, ChatGPT or a local model. Fast, local, offline.
 
 - Pure-Rust conversion for PDF, Word, PowerPoint, Excel, CSV, JSON, HTML, text and images
   (image size + EXIF metadata). No Python needed.
+- Built-in OCR (pure Rust): reads text in images, scanned PDFs and pictures inside Office files.
 - Optional fallback to the Python [MarkItDown](https://github.com/microsoft/markitdown) CLI
   for rarer types such as audio or old `.doc`/`.ppt` (`pip install 'markitdown[all]'`).
 - No uploads, no accounts, no telemetry.
@@ -17,6 +18,7 @@ is not affiliated with or endorsed by Microsoft.
 ## Build
 
 ```bash
+./scripts/fetch_ocr_models.sh   # once: OCR models (~12 MB) for text in images/scans
 cargo build --release
 ./target/release/docdrop --help
 ```

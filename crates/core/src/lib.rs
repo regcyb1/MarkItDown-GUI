@@ -11,6 +11,7 @@ pub mod converter;
 mod detect;
 mod error;
 mod limits;
+mod ocr;
 mod output;
 mod router;
 mod types;
@@ -22,6 +23,7 @@ pub use converter::python::{PythonBackend, INSTALL_HINT};
 pub use converter::Converter;
 pub use detect::detect_format;
 pub use error::ConvertError;
+pub use ocr::{find_ocr_models, DETECTION_MODEL, RECOGNITION_MODEL};
 pub use output::write_output;
 pub use router::Router;
 pub use types::{

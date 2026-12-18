@@ -156,7 +156,11 @@ fn collect_cases(root: &Path) -> Result<Vec<Case>, String> {
 #[test]
 fn parity_against_golden() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
-    let opts = ConvertOptions::default();
+    // Upstream has no OCR, so compare like for like; OCR has its own tests.
+    let opts = ConvertOptions {
+        ocr: false,
+        ..Default::default()
+    };
     let (mut rows, mut failures) = (Vec::new(), Vec::new());
     for c in collect_cases(&root).unwrap() {
         let bytes = std::fs::read(&c.src).unwrap();

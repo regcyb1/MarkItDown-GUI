@@ -90,8 +90,10 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [r] **T7.1 Native PDF** — `pdf_oxide`; headings/lists; panic-safe; scanned-PDF warning.
 - [r] **T7.2 Native images** — size + EXIF (Artist, dates, GPS, description) like MarkItDown's exiftool output, no external tool.
 - [r] **T7.3 Auto = native first** — python only for unknown formats or as rescue; parity floors (ADR-007).
-- [ ] **T7.4 OCR** — text from scanned PDFs and images in Rust (`ocrs` + bundled `.rten` models, no download at runtime). Check size budget.
+- [r] **T7.4 OCR** — text from scanned PDFs, images, and pictures inside DOCX/PPTX/XLSX in Rust (`ocrs`, ADR-008).
 - [ ] **T7.5 More native formats** — EPUB (zip of HTML), Outlook .msg, legacy .doc/.ppt; check Rust crates first.
 - [ ] **T7.7 Native resource guard** — native has no timeout; a hostile PDF (stream bombs) could use lots of CPU/RAM. Run native in a worker with a deadline, or cap decoded stream size.
 - [ ] **T7.8 Binary size** — release CLI grew 4.5 → 13.6 MB with `pdf_oxide`; try `lto`, `strip`, `opt-level = "s"`, `codegen-units = 1`.
 - [ ] **T7.6 PDF tables** — `pdf_oxide` leaves borderless tables as text lines; try table detection options or post-processing.
+- [ ] **T7.9 Menu-bar / tray icon** — DocDrop in the macOS menu bar (Windows tray): open window, convert files/folder, quit; closing the window keeps it running.
+- [ ] **T7.10 Copy anytomd .xls describer bug upstream** — anytomd fails on legacy `.xls` when an `image_describer` is set (we skip OCR there); report/fix upstream.
