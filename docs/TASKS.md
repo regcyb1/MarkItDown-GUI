@@ -21,25 +21,27 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 1 — Core library
 
-- [r] **T1.1 Types & errors** — `Format`, `BackendChoice`, `ConvertOptions` (with defaults), `ConvertResult`, `ConvertError` (thiserror).
+- [x] **T1.1 Types & errors** — `Format`, `BackendChoice`, `ConvertOptions` (with defaults), `ConvertResult`, `ConvertError` (thiserror).
   *Accept:* unit tests for defaults and error display messages.
 
-- [r] **T1.2 Format detection** — `detect_format(bytes, ext_hint)` using magic bytes + extension; distinguish DOCX/PPTX/XLSX by ZIP contents.
+- [x] **T1.2 Format detection** — `detect_format(bytes, ext_hint)` using magic bytes + extension; distinguish DOCX/PPTX/XLSX by ZIP contents.
   *Accept:* tests with a fixture of each type, plus a renamed file (e.g. `.docx` that is really `.xlsx`).
 
-- [r] **T1.3 Limits** — enforce `max_input_bytes`; zip-bomb guard (max total uncompressed size, max entries).
+- [x] **T1.3 Limits** — enforce `max_input_bytes`; zip-bomb guard (max total uncompressed size, max entries).
   *Accept:* tests that oversized input and a crafted zip bomb return the right errors without crashing.
 
-- [r] **T1.4 Native backend** — wrap `anytomd`; implement `Converter` for its supported formats.
+- [x] **T1.4 Native backend** — wrap `anytomd`; implement `Converter` for its supported formats.
   *Accept:* converts each fixture; output non-empty; headings/tables present where expected.
 
-- [r] **T1.5 Python backend** — subprocess `markitdown <path>`, no shell, timeout, availability check, friendly error when missing.
+- [x] **T1.5 Python backend** — subprocess `markitdown <path>`, no shell, timeout, availability check, friendly error when missing.
   *Accept:* tests skip cleanly (not fail) when `markitdown` isn't installed; timeout test with a fake slow command.
 
-- [r] **T1.6 Router + public API** — `convert_file`, `convert_bytes`; Auto picks native when supported else python.
+- [x] **T1.6 Router + public API** — `convert_file`, `convert_bytes`; Auto picks native when supported else python.
   *Accept:* tests for each `BackendChoice` path including "python unavailable" fallback message.
 
 - [ ] **T1.7 Nested archive guard** — MarkItDown recursively converts ZIPs; an inner archive's expansion is not bounded by our outer check. Recurse the zip check into entries that are themselves ZIPs (depth/size cap) or refuse nested archives on the python path.
+
+- [ ] **T1.8 Windows process-tree kill** — on timeout, Windows kills only the direct `markitdown` child; a helper that inherited the pipes survives. Assign the child to a Job Object (`KILL_ON_JOB_CLOSE`), terminate the job on timeout; add a Windows CI regression (Codex T1 round 3).
 
 ## Phase 2 — CLI
 
