@@ -303,3 +303,13 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 | 4 | Any protocol version echoed | Echo only supported versions, else newest. |
 | 5 | JSON-RPC gaps | Non-object → -32600; id without method → -32600; unknown tool → -32602. |
 | 6 | Huge output; relative paths | Output capped at 1,000,000 chars with a note; relative paths refused. |
+
+---
+
+**Task:** T7.6 PDF tables (ruled)   **Branch:** task/T7.6-pdf-tables   **Round:** 1
+
+- `pdf.rs`: `extract_tables: true` → ruled/grid tables become Markdown tables (MarkItDown scatters them one
+  cell per line). Borderless tables still come out as text rows (pdf_oxide's text fallback does not fire on
+  them) — left open in T7.6.
+- Fixture `pdf/tables.pdf` + golden; parity `UPSTREAM_WRONG` list skips the floor for that fixture
+  (upstream output is wrong); unit test `ruled_table_becomes_markdown_table` pins ours.
