@@ -366,6 +366,7 @@ name = "docdrop-core"
 version = "0.1.0"
 dependencies = [
  "anytomd",
+ "libc",
  "tempfile",
  "thiserror",
  "tracing",

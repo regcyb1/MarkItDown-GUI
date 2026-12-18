@@ -82,7 +82,10 @@ impl Converter for PythonBackend {
         let path = dir.path().join(format!("input.{ext}"));
         std::fs::File::create(&path)?.write_all(input)?;
 
-        let child = Command::new(exe)
+        let mut cmd = Command::new(exe);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        let child = cmd
             .arg(&path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -116,13 +119,19 @@ struct Output {
 /// The deadline also covers reading the pipes, because a descendant process
 /// can keep them open after the child itself exits.
 fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<Output, ConvertError> {
-    let deadline = Instant::now() + timeout;
+    // None = timeout too large to represent: wait without a deadline.
+    let deadline = Instant::now().checked_add(timeout);
+    let expired = || deadline.is_some_and(|d| Instant::now() >= d);
+    let left = || {
+        deadline.map_or(Duration::MAX, |d| {
+            d.saturating_duration_since(Instant::now())
+        })
+    };
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let timed_out = |child: &mut Child| {
         tracing::warn!("markitdown timed out after {:?}; killing", timeout);
-        let _ = child.kill();
-        let _ = child.wait();
+        kill_tree(child);
         ConvertError::Timeout {
             secs: timeout.as_secs(),
         }
@@ -131,13 +140,11 @@ fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<Output, Conv
         if let Some(s) = child.try_wait()? {
             break s;
         }
-        if Instant::now() >= deadline {
+        if expired() {
             return Err(timed_out(&mut child));
         }
         thread::sleep(Duration::from_millis(20));
     };
-    // shortcut: on timeout here, a descendant holding the pipes is not killed (no process-group kill); add one if MarkItDown starts spawning long-lived helpers.
-    let left = || deadline.saturating_duration_since(Instant::now());
     let (Ok(stdout), Ok(stderr)) = (stdout.recv_timeout(left()), stderr.recv_timeout(left()))
     else {
         return Err(timed_out(&mut child));
@@ -147,6 +154,22 @@ fn wait_with_timeout(mut child: Child, timeout: Duration) -> Result<Output, Conv
         stdout,
         stderr,
     })
+}
+
+/// Kill the child and, on Unix, every process in its group, so descendants
+/// holding our pipes die too and the reader threads finish.
+fn kill_tree(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: plain kill(2) syscall. The child was spawned as leader of its
+        // own process group, and that group ID can't be reused while members live.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    // shortcut: on Windows only the direct child is killed; use a Job Object if descendants become a problem.
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Read a pipe to the end on a thread; the result arrives on the returned channel.
@@ -259,8 +282,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn timeout_covers_descendant_holding_pipes() {
-        let (_d, b) = fake("sleep 5 &\necho converted\nexit 0");
+    fn timeout_kills_descendant_holding_pipes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let (_d, b) = fake(&format!(
+            "sleep 30 &\necho $! > '{}'\necho converted\nexit 0",
+            pidfile.display()
+        ));
         let opts = ConvertOptions {
             timeout_secs: 1,
             ..Default::default()
@@ -269,6 +297,25 @@ mod tests {
         let r = b.convert(b"x", Format::Pdf, None, &opts);
         assert!(matches!(r, Err(ConvertError::Timeout { secs: 1 })), "{r:?}");
         assert!(start.elapsed() < Duration::from_secs(4));
+        let pid = std::fs::read_to_string(pidfile).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .status()
+            .unwrap();
+        assert!(!alive.success(), "descendant {pid} still alive");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn max_timeout_does_not_overflow() {
+        let (_d, b) = fake("echo fine");
+        let opts = ConvertOptions {
+            timeout_secs: u64::MAX,
+            ..Default::default()
+        };
+        let r = b.convert(b"x", Format::Pdf, None, &opts).unwrap();
+        assert_eq!(r.markdown, "fine\n");
     }
 
     #[cfg(unix)]

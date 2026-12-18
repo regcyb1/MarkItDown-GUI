@@ -4,7 +4,7 @@
 
 **Task:** T1.1–T1.6 — Core library (bundled phase; human gave full authority + asked for efficiency)
 **Branch:** task/T1-core
-**Round:** 2
+**Round:** 3
 
 ## What I changed
 - T1.1 `types.rs` (Format, BackendChoice, ConvertOptions + defaults, ConvertResult), `error.rs` (thiserror, user-friendly messages).
