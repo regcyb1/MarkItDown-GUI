@@ -3,7 +3,7 @@
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
 **Task:** T2.1 CLI + T2.2 watch mode + T3.1–T3.3 parity harness
-**Round:** 1
+**Round:** 2
 **Verdict:** CHANGES REQUESTED
 
 ## Checks run
@@ -12,35 +12,48 @@
 |---|---|
 | `cargo fmt --all -- --check` | PASS |
 | `cargo clippy --workspace --all-targets -- -D warnings` | PASS; zero warnings |
-| `cargo test --workspace` | BLOCKED for watch validation: macOS watcher cannot start in sandbox. Six other CLI tests passed. |
-| `cargo test -p docdrop-core -- --nocapture` | PASS: 37 unit tests, 2 parity tests, 6 doc tests; real MarkItDown PDF test passed. |
+| `cargo test --workspace` | Environment-blocked watch validation; seven other CLI integration tests passed. |
+| `cargo test -p docdrop-core -- --nocapture` | PASS: 41 unit tests, five parity tests, seven doc tests; real MarkItDown PDF test passed. |
 
-All Cargo checks used `CARGO_NET_OFFLINE=true`. The workspace run exited 101 because `watch_converts_new_file` found no output. Separate probes in both temporary-directory locations revealed `could not watch …: Failed to start watching`; the attempted unsandboxed rerun was rejected (`approval request failed`). This environment limitation is not a blocking code finding. Windows execution was unavailable.
+All Cargo checks used `CARGO_NET_OFFLINE=true`. The workspace command exited 101 at `watch_converts_new_file`. A separate probe captured `could not watch …: Failed to start watching`; the attempted unsandboxed rerun was rejected with `approval request failed`. This sandbox limitation is not a blocking code finding. Windows execution was unavailable.
 
-Reviewed `git diff main...HEAD` (commits `4cb9ba8`, `6a638c5`, `f1d0a95`) and all requested documentation. Golden regeneration in an isolated temporary copy succeeded with MarkItDown 0.1.10; all nine outputs matched the committed goldens byte for byte.
+Reviewed `git diff main...HEAD`, including round-2 commit `356e67b`, and all requested documentation. Golden regeneration in an isolated temporary copy with MarkItDown 0.1.10 reproduced all nine committed outputs byte for byte.
 
 ## Acceptance criteria
 
 | Task | Assessment |
 |---|---|
-| T2.1 | CLI flags, recursive output, summary, `assert_cmd` tests and mixed conversion-failure exit code implemented; input safety needs finding 1 fixed. |
-| T2.2 | Recursive watcher, debounce and `.md` exclusion implemented; drop-file acceptance test remains environment-blocked. |
-| T3.1 | Synthetic fixtures cover the requested formats and features, including merged cells and speaker notes. |
-| T3.2 | Generator works and reproduces committed reference outputs. |
-| T3.3 | Current native defaults score 1.000; enforcement is incomplete (findings 2–3). Auto routing follows ADR-005; DOCX → Python verified. |
+| T2.1 | CLI flags, recursion, summary, failure exit code and input-preservation regressions pass. |
+| T2.2 | Recursive watcher, debounce and `.md` exclusion implemented; drop-file acceptance remains environment-blocked. |
+| T3.1 | Synthetic fixtures cover requested formats/features, including merged cells and speaker notes. |
+| T3.2 | Generator reproduces committed reference outputs. |
+| T3.3 | Native defaults score 1.000 and missing coverage is rejected; table-count enforcement remains incomplete (finding 1). |
+
+## Round-1 findings verified
+
+| Previous # | Result |
+|---|---|
+| 1 — output aliases overwrite input | FIXED. Shared writer checks canonical paths and replaces output directory entries via a temporary file. Symlink, path-alias, hard-link and replacement regressions pass; CLI and watch use it. |
+| 2 — missing goldens silently skipped | FIXED. Discovery starts from sources, requires corresponding goldens and coverage for every native-default format. Both negative regressions pass. |
+| 3 — ordered lists / tables ignored | PARTIAL. Ordered-item counting is fixed. Table blocks are counted after blank-line removal, so adjacent tables can still collapse undetected (finding 1). |
 
 ## Findings
 
 | # | Severity | File:line | Problem | Suggested fix |
 |---|---|---|---|---|
-| 1 | BLOCKING | crates/cli/src/main.rs:163–170 | The overwrite guard compares path spellings; `fs::write` follows output symlinks. Reproduced in a temp directory: create `notes.csv`, symlink `notes.md` to it, then convert `notes.csv --backend native`. Exit is 0, but the CSV input is replaced by Markdown. The shared writer exposes watch mode too. This is input destruction, separate from the deferred same-stem output collision task T2.3. | Prevent writing through output aliases to inputs, including symlinks/hardlinks, or replace outputs safely without modifying linked targets. Add input-preservation regressions. |
-| 2 | BLOCKING | crates/core/tests/parity.rs:73–80 | Discovery starts from goldens, so fixtures without a golden are silently untested. Compiling the unchanged harness against a temporary fixture tree with the entire HTML golden directory absent still passed. HTML remains a native default without any parity check, violating SPEC §4's every-fixture gate. | Enumerate source fixtures, require a corresponding golden, and require coverage for every native-default format. Test missing-golden rejection. |
-| 3 | BLOCKING | crates/core/tests/parity.rs:60–65 | Structure checks count only unordered list items and table rows, whereas SPEC §4 requires list items and tables. A probe using these exact helpers compared 20 identical prose lines against the same text plus `1. Lost item`: similarity was 0.976 and both structures reported zero lists, so losing the ordered item passes the gate. Table count is never checked either. | Count ordered and unordered list items and actual tables; retain row checks if useful. Add regressions where structure differs despite similarity ≥ 0.90. |
+| 1 | BLOCKING | crates/core/tests/parity.rs:18,72–77 | `normalize` removes blank lines before `structure` counts contiguous pipe-row blocks. Two tables separated only by a blank line therefore count as one. A probe compiled from the exact helpers compared two tables against one merged table with the second delimiter removed: similarity **0.986**, and both structures reported `tables: 1, table_rows: 4`. The gate accepts loss of a table, contrary to SPEC §4. The new test separates tables with prose, so it misses this case. | Compute structure while retaining Markdown block boundaries; add a regression for two blank-separated tables versus one merged table with the same content rows and similarity ≥ 0.90. |
+
+Reproduction: prepend 30 identical prose lines to each of these Markdown strings and pass them through the existing helpers:
+
+```text
+golden: "| A |\n|---|\n| one |\n\n| B |\n|---|\n| two |\n"
+native: "| A |\n|---|\n| one |\n| B |\n| two |\n"
+```
 
 ## Scope check
 
-Changes fit the authorized stacked tasks; ADR-005 records the routing change. No executable non-test core `unwrap()`, `expect()`, or `panic!` was found. Existing size/ZIP guards and separate-argument, timed Python subprocess handling remain intact. Fixtures are synthetic. Previously accepted T1.7/T1.8 limitations are tracked separately and are not reopened here.
+Implementation changes fit the authorized stacked tasks and review fixes; ADR-005 records routing choices. Four generated Tauri schema files are unrelated incidental additions. No executable non-test core `unwrap()`, `expect()`, or `panic!` was found. Input/ZIP limits, separate-argument Python invocation and timeout handling remain intact. Fixtures are synthetic; no new document execution or runtime networking was introduced. Previously accepted T1.7/T1.8 limitations and deferred output collisions remain separate tasks.
 
 ## Summary
 
-Fix the three blocking findings and rerun the checks. Watch acceptance still needs an environment that can start filesystem monitoring. Only `docs/REVIEW.md` was modified by this review.
+Two previous findings are fixed; table counting still needs the blocking correction above. Watch acceptance remains environment-blocked. Only `docs/REVIEW.md` was modified by this review.

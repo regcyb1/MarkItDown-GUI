@@ -117,3 +117,9 @@ Fake-markitdown tests (timeout, argv, stderr) are `cfg(unix)`.
 | 2 fixtures without goldens silently skipped | Fixed. `collect_cases` starts from source fixtures; a missing golden is an error; every `native_default()` format must have ≥1 fixture. Tests: `missing_golden_is_an_error`, `native_default_format_without_fixture_is_an_error`. |
 | 3 structure ignores ordered lists / tables | Fixed. List items count `-` and `1.`/`1)`; `tables` counts table blocks (row counts kept). Test: `structure_catches_lost_ordered_item_and_table` (similarity ≥ 0.90 yet structure differs). |
 | T2.2 watch test env-blocked in reviewer sandbox | Passes locally on macOS (FSEvents); CI will run it on Linux/Windows. |
+
+**T3 — Round 3 reply**
+
+| Finding | Action |
+|---|---|
+| R2-1 blank-separated tables counted as one | Fixed. Similarity still uses `normalize` (blanks dropped); structure now uses `lines_with_blanks`, so a blank line ends a table block. Test: `structure_catches_tables_merged_across_blank_line` (Codex's exact repro, similarity ≥ 0.90, tables 2 vs 1). Parity scores unchanged. |

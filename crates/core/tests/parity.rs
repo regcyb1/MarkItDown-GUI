@@ -13,9 +13,17 @@ const THRESHOLD: f64 = 0.90;
 /// Markdown-equivalent normalisation: trim, collapse spaces, drop blank lines,
 /// unify list bullets and table separator rows.
 fn normalize(md: &str) -> Vec<String> {
+    lines_with_blanks(md)
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Normalised lines with blank lines kept (as ""), so block boundaries
+/// survive for structure counting: two tables split by a blank line stay two.
+fn lines_with_blanks(md: &str) -> Vec<String> {
     md.lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|l| !l.is_empty())
         .map(|l| {
             if is_table_sep(&l) {
                 "|---|".to_string()
@@ -142,10 +150,10 @@ fn parity_against_golden() {
         let native = NativeBackend
             .convert(&bytes, format, Some(&c.fmt), &opts)
             .unwrap();
-        let a = normalize(&native.markdown);
-        let b = normalize(&std::fs::read_to_string(&c.golden).unwrap());
-        let score = similarity(&a, &b);
-        let (sa, sb) = (structure(&a), structure(&b));
+        let golden = std::fs::read_to_string(&c.golden).unwrap();
+        let score = similarity(&normalize(&native.markdown), &normalize(&golden));
+        let sa = structure(&lines_with_blanks(&native.markdown));
+        let sb = structure(&lines_with_blanks(&golden));
         let ok = sa == sb;
         let verdict = if ok { "ok" } else { "MISMATCH" };
         let (fmt, stem) = (&c.fmt, &c.stem);
@@ -190,10 +198,20 @@ fn structure_catches_lost_ordered_item_and_table() {
     assert!(similarity(&a, &b) >= THRESHOLD);
     assert_ne!(structure(&a), structure(&b));
     // Same rows, but split into two tables.
-    let one = normalize("| a |\n|---|\n| b |\n| c |\n");
-    let two = normalize("| a |\n|---|\n| b |\ntext\n| c |\n");
+    let one = lines_with_blanks("| a |\n|---|\n| b |\n| c |\n");
+    let two = lines_with_blanks("| a |\n|---|\n| b |\ntext\n| c |\n");
     assert_eq!(structure(&one).tables, 1);
     assert_eq!(structure(&two).tables, 2);
+}
+
+#[test]
+fn structure_catches_tables_merged_across_blank_line() {
+    let prose: String = (0..30).map(|i| format!("Line {i}\n")).collect();
+    let golden = format!("{prose}| A |\n|---|\n| one |\n\n| B |\n|---|\n| two |\n");
+    let native = format!("{prose}| A |\n|---|\n| one |\n| B |\n| two |\n");
+    assert!(similarity(&normalize(&golden), &normalize(&native)) >= THRESHOLD);
+    assert_eq!(structure(&lines_with_blanks(&golden)).tables, 2);
+    assert_eq!(structure(&lines_with_blanks(&native)).tables, 1);
 }
 
 #[test]
