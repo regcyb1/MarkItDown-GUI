@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use docdrop_core::{convert_file, has_folder_extension, BackendChoice, ConvertOptions};
+use docdrop_core::{
+    convert_file, has_folder_extension, write_output, BackendChoice, ConvertOptions,
+};
 use pulldown_cmark::{html, Event, Options, Parser};
 use serde::Serialize;
 
@@ -96,13 +98,14 @@ pub fn save_markdown(
     markdown: String,
     output_dir: Option<String>,
 ) -> Result<String, String> {
-    let dest = markdown_path(Path::new(&source), output_dir.as_deref().map(Path::new))?;
-    std::fs::write(&dest, markdown)
+    let source = Path::new(&source);
+    let dest = markdown_path(source, output_dir.as_deref().map(Path::new))?;
+    write_output(source, &dest, &markdown)
         .map_err(|e| format!("Could not save {}: {e}", dest.display()))?;
     Ok(dest.display().to_string())
 }
 
-pub(crate) fn markdown_path(source: &Path, output_dir: Option<&Path>) -> Result<PathBuf, String> {
+fn markdown_path(source: &Path, output_dir: Option<&Path>) -> Result<PathBuf, String> {
     let dest = match output_dir {
         Some(dir) => {
             let name = source.file_name().ok_or("The source has no file name.")?;
@@ -110,9 +113,6 @@ pub(crate) fn markdown_path(source: &Path, output_dir: Option<&Path>) -> Result<
         }
         None => source.with_extension("md"),
     };
-    if dest == source {
-        return Err("Refusing to overwrite the original file.".into());
-    }
     Ok(dest)
 }
 
@@ -141,7 +141,19 @@ mod tests {
             markdown_path(src, Some(Path::new("/out"))).unwrap(),
             Path::new("/out/report.md")
         );
-        assert!(markdown_path(Path::new("/docs/a.md"), None).is_err());
+    }
+
+    #[test]
+    fn save_never_overwrites_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.md");
+        std::fs::write(&src, "keep").unwrap();
+        let src_s = src.display().to_string();
+        assert!(save_markdown(src_s.clone(), "new".into(), None).is_err());
+        assert_eq!(std::fs::read_to_string(&src).unwrap(), "keep");
+        let out = dir.path().join("out").display().to_string();
+        let saved = save_markdown(src_s, "new".into(), Some(out)).unwrap();
+        assert_eq!(std::fs::read_to_string(saved).unwrap(), "new");
     }
 
     #[test]
