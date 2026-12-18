@@ -4,7 +4,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -59,6 +58,7 @@ jobs:
   cli:
     name: CLI (${{ matrix.target }})
     needs: app # the app job creates the draft release
+    if: ${{ !cancelled() }} # still ship CLI archives if one app build fails
     strategy:
       fail-fast: false
       matrix:

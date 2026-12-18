@@ -2,47 +2,67 @@
 
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
-**Task:** T7.1–T7.4 + T7.9 (Rust first: native PDF/images, Auto = native, OCR, tray icon)
-**Round:** 2
+**Task:** T5.1 / T5.3 / T6.3 release pipeline, CI app job, README/CHANGELOG/CONTRIBUTING/SECURITY, templates (ADR-009)
+**Round:** 1
 **Verdict:** APPROVE
 
 ## Checks run
 
-Re-reviewed the fix commit only (`git show 7768b8f`), against HANDOFF "Round 2" and the round-1 findings. OCR models are present, so the OCR tests ran.
+Reviewed `git diff main...task/T5-release` (2 commits). Rust code is unchanged apart from Cargo `repository`/`homepage` metadata.
 
 | Check | Result |
 |---|---|
 | Root `cargo fmt --all -- --check` | PASS |
 | Root `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
-| Root `cargo test --workspace` | PASS: 9 CLI, 56 core unit (+1 `describer_caches_and_caps_images`), 6 parity, 8 doc tests |
-| App `cargo clippy --all-targets -- -D warnings` | PASS (macOS host) |
-| App `cargo test` | PASS: 7 tests |
-| `cd app && npm test` | PASS: 1 test |
-| Repro: DOCX with one picture placed 200 times (54 KB) | 39 s wall / 177 s CPU → **0.63 s wall / 0.95 s CPU**, all 200 alt texts still filled in |
-| Manual: corrupt model files, DOCX | Warning now reads `Could not start OCR: incompatible model: model has no inputs` (the real reason) |
-| Manual: truncated 36 MP PNG placed 200 times (41 KB DOCX) | 2.0 s, one deduplicated warning (see suggestion below) |
-| Windows/Linux app build | Not run here (only the macOS target is installed). The app CI job is on `task/T5-release`, per the coordinator |
+| Root `cargo test --workspace` | PASS: 9 CLI, 56 core unit, 6 parity, 8 doc tests |
+| YAML parse of `ci.yml`, `release.yml`, issue templates | PASS (ruby `YAML.load_file`) |
+| README CLI table vs `docdrop --help` / `docdrop watch --help` | Match: `-o/--output`, `--stdout` (convert only), `--backend auto\|native\|python`, `--no-ocr` (both) |
+| Personal-data scan of the diff (emails, names, local paths) | Clean. Only the public GitHub owner/repo in URLs |
+| Running the workflows | Not possible here: no `gh`, no runners. The workflow review below is by reading only |
 
-## Previous findings verified
+## Acceptance criteria
 
-| Round-1 finding | Result |
+| Task | Assessment |
 |---|---|
-| 1 BLOCKING: `RunEvent::Reopen` breaks Win/Linux build | FIXED. `#[cfg(target_os = "macos")]` now gates the `if let` (`main.rs:39-42`). The closure params are `_app`/`_event`, so there are no unused-variable warnings on other platforms. Confirmed by reading the code; not compiled for Windows here |
-| 2 BLOCKING: Office OCR unbounded per placement | FIXED. `OcrDescriber::text_for` caches by `(len, hash)` of the image bytes and refuses new images once 300 distinct ones are cached (`OVER_BUDGET` → one warning). `MAX_OCR_IMAGES` is shared with the PDF path. The repro dropped from 177 CPU-s to under 1 s |
-| 3 SUGGESTION: Linux models path | FIXED. The app passes `resource_dir()/models` as `ocr_models`. It is only the first search candidate, so dev runs still fall back to the other paths |
-| 4 SUGGESTION: Windows tray double action | FIXED. `show_menu_on_left_click(cfg!(target_os = "macos"))` |
-| 5 SUGGESTION: corrupt models reported as "missing" | FIXED. The describer keeps the engine error, and `office_warnings` shows the text after the `NO_MODELS` marker (verified manually) |
+| T5.1 | Met by inspection. Tag `v*` → `tauri-action` (projectPath `app`, finds `@tauri-apps/cli` in `app/package.json`, `npm ci` against the committed lockfile) builds the Windows `.msi`/NSIS into a draft release |
+| T5.3 | Met. `CHANGELOG.md` uses Keep a Changelog, and its 0.1.0 entries match shipped behaviour |
+| T6.3 | Met by inspection. macOS arm64 + x86_64 (cross-target on the arm runner, with the rust target installed), Linux on ubuntu-22.04 with webkit2gtk-4.1, ayatana appindicator, rsvg and patchelf. `libxdo-dev` is not needed: `Cargo.lock` has no `libxdo` (tauri 2.13 builds muda with `gtk3` only) |
+
+Other checks:
+- **CLI packaging:** `models/*.onnx` is copied to `<archive>/models/`, next to `docdrop[.exe]`, which is exactly `exe_dir.join("models")` in `find_ocr_models`. The archive names match the README Install table. Windows uses `7z` (present on windows-latest).
+- **Draft release:** `softprops/action-gh-release@v2` uploads to the same draft by `tag_name` after `needs: app`.
+- **Permissions:** `permissions: contents: write` is enough for both actions.
+- **Bundled models in the app:** `bundle.resources` resolves to `../../models` after `fetch_ocr_models.sh`, and since T7 round 2 the app passes `resource_dir()/models`, so the `.deb`/`.rpm`/AppImage find them.
 
 ## Findings
 
 No blocking findings.
 
-**SUGGESTION: Cache failed decodes too, and count them against the budget.** `crates/core/src/ocr.rs` `text_for`. `decode(bytes)?` / `read_text(...)?` return early without writing to `done`. A picture that fails to decode is therefore decoded again at every placement and never uses up the budget. Measured: a 36 MP PNG with its deflate stream cut short, placed 200 times, costs about 10 ms per placement (2 s total). That would be about 100 s for 10,000 placements in a file of roughly 100 KB. This is roughly 100× cheaper than the round-1 problem and fits under T7.7 (native resource guard), so it is non-blocking. Fix: cache failures too (e.g. `HashMap<key, Result<Option<String>, String>>`) so each distinct image is decoded at most once.
+**1. SUGGESTION — `workflow_dispatch` makes a release named after the branch.** `.github/workflows/release.yml:7, 50, 87`
+- Problem: a manual run sets `github.ref_name` to the branch (e.g. `main`). That makes a draft "DocDrop main" with tag `main` and assets `docdrop-main-…`.
+- Failure: publishing that draft creates a tag `main`, and git then reports the ref `main` as ambiguous (branch and tag share the name).
+- Fix: drop `workflow_dispatch`, or add a required `tag` input and use `${{ inputs.tag || github.ref_name }}`, or guard with `if: startsWith(github.ref, 'refs/tags/v')`.
+
+**2. SUGGESTION — One failed app build skips every CLI archive.** `.github/workflows/release.yml:57`
+- Problem: `needs: app` waits for all four app legs, and `fail-fast: false` does not change that. If any leg fails (e.g. the Linux AppImage step), the whole `cli` job is skipped.
+- Failure: the release has no CLI archives at all, even though the CLI builds are independent.
+- Fix: use `if: ${{ !cancelled() }}` on `cli` (softprops creates or finds the draft either way), or create the draft in a small first job that both `app` and `cli` depend on. The second option also removes any race between the four concurrent `tauri-action` legs creating the draft.
+
+**3. SUGGESTION (unverified risk) — `shasum` on windows-latest.** `scripts/fetch_ocr_models.sh:10-11`, used by `ci.yml` (check + app jobs) and `release.yml`.
+- Problem: I could not confirm whether `shasum`, a Perl script, is on `PATH` for a non-login `bash` (Git Bash) on windows-latest. `sha256sum` (coreutils) is certainly there.
+- Failure: if it is missing, `shasum` exits 127 and the script reports "checksum mismatch" and fails every Windows job.
+- Fix: before merging, check the latest Windows CI log for the `check` job (it has run this script since T7). Or harden it: `sum() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }` and use `sum -c --status`.
 
 ## Scope and security check
 
-The fix commit touches only the five findings, plus moving `MAX_OCR_IMAGES` into `ocr.rs`. No new non-test `unwrap`/`expect`/`panic!`/`println!` in core. A poisoned mutex becomes an error, not a panic. The check-then-insert on the cache lock is not atomic, but anytomd calls the describer one at a time (sync path), so the budget holds. The cache uses a fixed-key `DefaultHasher`. A deliberate collision could only swap alt text between pictures in the same document. No new network or file-path behaviour.
+- Unsigned builds are owner-accepted (ADR-009) and not a finding.
+- The workflow runs only on tag push or manual dispatch. It does not run on `pull_request`, so the write token is never exposed to fork PRs.
+- No secrets are used beyond `GITHUB_TOKEN`.
+- SECURITY.md states the known no-timeout limitation honestly (T7.7).
+- README, CHANGELOG and CONTRIBUTING claims (100 MB limit, zip-bomb checks, subprocess timeout, never overwrites input, no runtime network, `--no-ocr`, CLI archive layout) match the code.
+- Issue templates warn against attaching personal data.
+- TASKS changes: T5.1/T5.3/T6.3 marked `[r]`; T5.2 left open (screenshots); new T5.4 code signing. In scope.
 
 ## Summary
 
-APPROVE. Both round-1 blockers and all three suggestions are fixed and verified, and every check passes. One non-blocking suggestion: cache decode failures too. Only `docs/REVIEW.md` was modified by this review.
+APPROVE. The release and CI workflows are correct by inspection, and the docs match actual behaviour. Three suggestions: guard against manual runs that use the branch name as the tag, stop one failed app build from skipping the CLI archives, and confirm or harden `shasum` on Windows. Only `docs/REVIEW.md` was modified by this review.
