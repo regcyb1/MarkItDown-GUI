@@ -303,3 +303,15 @@ Suggestions: XML parity floor raised to 0.4 (now 0.5). App lockfile refreshed on
 | 4 | Any protocol version echoed | Echo only supported versions, else newest. |
 | 5 | JSON-RPC gaps | Non-object → -32600; id without method → -32600; unknown tool → -32602. |
 | 6 | Huge output; relative paths | Output capped at 1,000,000 chars with a note; relative paths refused. |
+
+---
+
+**Task:** T7.6 PDF tables (ruled)   **Branch:** task/T7.6-pdf-tables   **Round:** 1
+
+- Round 2 (honest rescope after review): pdf_oxide 0.3.78 already defaults `extract_tables` to true, so the
+  `pdf.rs` line only *pins* it against upgrades. Reviewer confirmed ruled, zebra and simple borderless
+  reportlab tables already become Markdown tables, with no false positives (2-column prose, lists,
+  callouts) and no slowdown; MarkItDown scatters them one cell per line. Messy real-world borderless
+  tables are unverified → new task T7.13.
+- Fixture `pdf/tables.pdf` + golden; parity `UPSTREAM_WRONG` list skips the floor for that fixture
+  (upstream output is wrong); unit test `ruled_table_becomes_markdown_table` pins ours.

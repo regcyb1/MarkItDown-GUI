@@ -161,6 +161,19 @@ def scans():
     d.save(OUT / "docx" / "poster.docx")
 
 
+def pdf_tables():
+    """A ruled (grid) table in a PDF."""
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib import colors
+    rows = [["Crop", "Rows", "Yield (kg)"], ["Beans", "3", "12.5"], ["Kale", "2", "8.0"],
+            ["Tomato", "4", "20.1"], ["Onion", "5", "9.9"]]
+    t = Table(rows)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, colors.black)]))
+    SimpleDocTemplate(str(OUT / "pdf" / "tables.pdf"), pagesize=A4).build(
+        [Paragraph("Harvest Table", getSampleStyleSheet()["Heading1"]), t])
+
+
 def more_formats():
     """EPUB, ZIP, RSS, Atom, notebook, XML and code samples (all synthetic)."""
     import json as _json, zipfile
@@ -216,5 +229,5 @@ def more_formats():
 if __name__ == "__main__":
     for d in ["docx", "pptx", "xlsx", "xls", "csv", "json", "html", "txt", "pdf", "jpg", "png"]:
         (OUT / d).mkdir(parents=True, exist_ok=True)
-    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images(); scans(); more_formats()
+    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images(); scans(); more_formats(); pdf_tables()
     print("fixtures written to", OUT)

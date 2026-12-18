@@ -56,6 +56,8 @@ fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usiz
     let doc = PdfDocument::from_bytes(data.to_vec()).map_err(|e| e.to_string())?;
     let opts = pdf_oxide::converters::ConversionOptions {
         detect_headings: true,
+        // pdf_oxide's default today; pinned so an upgrade can't silently drop tables.
+        extract_tables: true,
         ..Default::default()
     };
     let count = doc.page_count().map_err(|e| e.to_string())?;
@@ -248,6 +250,16 @@ mod tests {
         assert!(md.contains("- Water beds"), "{md}");
         assert!(md.contains(PAGE_BREAK), "{md}");
         assert!(md.contains("Page Two"), "{md}");
+    }
+
+    #[test]
+    fn ruled_table_becomes_markdown_table() {
+        let (md, _) = convert(&fixture("pdf/tables.pdf"), &no_ocr()).unwrap();
+        assert!(md.contains("Harvest Table"), "{md}");
+        assert!(
+            md.contains("| Crop | Rows | Yield (kg) |\n|---|---|---|\n| Beans | 3 | 12.5 |"),
+            "{md}"
+        );
     }
 
     #[test]
