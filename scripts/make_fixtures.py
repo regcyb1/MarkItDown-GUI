@@ -144,6 +144,11 @@ def scans():
     c = canvas.Canvas(str(OUT / "pdf" / "scanned.pdf"), pagesize=A4)  # image only
     c.drawImage(str(OUT / "png" / "scan.png"), 50, 500, width=500, height=150)
     c.save()
+    c = canvas.Canvas(str(OUT / "pdf" / "scanned2.pdf"), pagesize=A4)  # two image-only pages
+    for _ in range(2):
+        c.drawImage(str(OUT / "png" / "scan.png"), 50, 500, width=500, height=150)
+        c.showPage()
+    c.save()
     c = canvas.Canvas(str(OUT / "pdf" / "mixed.pdf"), pagesize=A4)    # text + image
     c.setFont("Helvetica", 14)
     c.drawString(72, 780, "Real text heading line")

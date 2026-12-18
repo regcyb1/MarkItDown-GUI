@@ -17,7 +17,7 @@ pub(crate) fn convert(
     let mut warnings = Vec::new();
     match ocr::engine(opts) {
         Ok(None) => {}
-        Ok(Some(engine)) => match ocr::decode(data).and_then(|img| ocr::read_text(&engine, &img)) {
+        Ok(Some(engine)) => match ocr::decode(data).and_then(|img| engine.read(&img)) {
             Ok(text) if !text.is_empty() => md.push_str(&format!("\n## Text in image\n\n{text}\n")),
             Ok(_) => {}
             Err(e) => warnings.push(format!("Could not read text in the image: {e}")),

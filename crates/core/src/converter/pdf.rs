@@ -1,12 +1,14 @@
-//! Native PDF → Markdown using the pure-Rust `pdf_oxide` crate, plus OCR of
-//! the pictures on each page (scanned pages, screenshots, photos of text).
+//! Native PDF → Markdown using the pure-Rust `pdf_oxide` crate, plus OCR:
+//! a page with no usable text (scanned, or fonts without a character map) is
+//! drawn as an image and read whole; on other pages the pictures are read.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use ocrs::OcrEngine;
+use pdf_oxide::rendering::{render_page, ImageFormat, RenderOptions};
 use pdf_oxide::PdfDocument;
 
-use crate::{ocr, ConvertError, ConvertOptions};
+use crate::ocr::{self, Ocr};
+use crate::{ConvertError, ConvertOptions};
 
 /// Pages are joined like `pdf_oxide`'s own multi-page output.
 const PAGE_BREAK: &str = "\n\n---\n\n";
@@ -25,23 +27,32 @@ pub(crate) fn convert(
         Err(w) => (None, Some(w)),
     };
     // A malformed PDF must never take the app down: turn a parser panic into an error.
-    let (markdown, mut warnings) =
-        match catch_unwind(AssertUnwindSafe(|| pages(data, engine.as_deref()))) {
+    let (markdown, mut warnings, needed) =
+        match catch_unwind(AssertUnwindSafe(|| pages(data, engine.as_ref()))) {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => return Err(failed(e)),
             Err(_) => return Err(failed("the PDF reader crashed on this file".into())),
         };
     if markdown.trim().is_empty() {
-        warnings.push(match (&engine, ocr_problem) {
+        warnings.push(match (&engine, &ocr_problem) {
             (Some(_), _) => "No text found, even with OCR.".into(),
             (None, Some(problem)) => format!("No text found. The PDF may be scanned. {problem}"),
             (None, None) => "No text found. The PDF may be scanned; turn on OCR to read it.".into(),
         });
+    } else if needed > 0 && engine.is_none() {
+        // Some pages had no usable text and could not be OCR'd: say why.
+        warnings.push(match ocr_problem {
+            Some(problem) => format!("{needed} page(s) without text were not read. {problem}"),
+            None => format!("{needed} page(s) have no text; turn on OCR to read them."),
+        });
     }
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone())); // one line per distinct problem
     Ok((markdown, warnings))
 }
 
-fn pages(data: &[u8], engine: Option<&OcrEngine>) -> Result<(String, Vec<String>), String> {
+/// Markdown, warnings, and how many pages needed whole-page OCR.
+fn pages(data: &[u8], engine: Option<&Ocr>) -> Result<(String, Vec<String>, usize), String> {
     let doc = PdfDocument::from_bytes(data.to_vec()).map_err(|e| e.to_string())?;
     let opts = pdf_oxide::converters::ConversionOptions {
         detect_headings: true,
@@ -49,22 +60,60 @@ fn pages(data: &[u8], engine: Option<&OcrEngine>) -> Result<(String, Vec<String>
     };
     let count = doc.page_count().map_err(|e| e.to_string())?;
     let (mut out, mut warnings, mut budget) = (Vec::new(), Vec::new(), ocr::MAX_OCR_IMAGES);
+    let (mut unreadable, mut needed) = (0, 0);
+    // Same OCR error on many pages → one warning listing the pages.
+    let mut ocr_errors: Vec<(String, Vec<usize>)> = Vec::new();
     for p in 0..count {
         let mut page = doc
             .to_markdown(p, &opts)
             .map_err(|e| e.to_string())?
             .trim()
             .to_string();
-        if let Some(engine) = engine {
-            for text in image_texts(&doc, p, engine, &mut budget, &mut warnings) {
-                if page.is_empty() {
-                    page = text; // scanned page: the picture *is* the content
-                } else {
-                    page.push_str(&format!("\n\n**Text in image:**\n\n{text}"));
+        needed += usize::from(needs_page_ocr(&page));
+        match engine {
+            Some(engine) if needs_page_ocr(&page) && budget > 0 => {
+                budget -= 1;
+                match page_text(&doc, p, engine) {
+                    Ok(t) if !t.is_empty() => page = t,
+                    Ok(_) => {}
+                    Err(e) => match ocr_errors.iter_mut().find(|(m, _)| *m == e) {
+                        Some((_, pages)) => pages.push(p + 1),
+                        None => ocr_errors.push((e, vec![p + 1])),
+                    },
                 }
             }
+            Some(engine) => {
+                for text in image_texts(&doc, p, engine, &mut budget, &mut warnings) {
+                    if page.is_empty() {
+                        page = text; // scanned page: the picture *is* the content
+                    } else {
+                        page.push_str(&format!("\n\n**Text in image:**\n\n{text}"));
+                    }
+                }
+            }
+            None => {}
+        }
+        // Junk from the PDF's fonts, or from OCR of a script it can't read.
+        if is_junk(&page) {
+            unreadable += 1;
+            page.clear(); // `????` helps nobody
         }
         out.push(page);
+    }
+    for (e, pages) in ocr_errors {
+        let list: Vec<String> = pages.iter().take(10).map(usize::to_string).collect();
+        let more = if pages.len() > 10 { ", …" } else { "" };
+        warnings.push(format!(
+            "OCR failed on page(s) {}{more}: {e}",
+            list.join(", ")
+        ));
+    }
+    if unreadable > 0 {
+        warnings.push(format!(
+            "{unreadable} page(s) had unreadable text (fonts without a character map, or a \
+             script the built-in OCR can't read). For non-Latin scripts set an OCR language, \
+             e.g. nep or hin (needs Tesseract)."
+        ));
     }
     if budget == 0 {
         warnings.push(format!(
@@ -72,14 +121,64 @@ fn pages(data: &[u8], engine: Option<&OcrEngine>) -> Result<(String, Vec<String>
             ocr::MAX_OCR_IMAGES
         ));
     }
-    Ok((out.join(PAGE_BREAK), warnings))
+    // Blank pages are left out, so an all-blank PDF gives "" (not page breaks).
+    out.retain(|p| !p.is_empty());
+    let markdown = out.join(PAGE_BREAK);
+    Ok((markdown, warnings, needed))
+}
+
+/// Visible characters, ignoring Markdown punctuation.
+fn content_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '#' | '-' | '*' | '|' | '>' | '_'))
+}
+
+/// Mostly replacement marks: the PDF's fonts don't say which letters they draw.
+/// `?` counts only in runs of 3+, so real questions ("Q? A?") are not junk.
+fn is_junk(text: &str) -> bool {
+    let (mut n, mut bad, mut run) = (0usize, 0usize, 0usize);
+    let end_run = |run: &mut usize, bad: &mut usize| {
+        if *run >= 3 {
+            *bad += *run;
+        }
+        *run = 0;
+    };
+    for c in content_chars(text) {
+        n += 1;
+        if c == '?' {
+            run += 1;
+            continue;
+        }
+        end_run(&mut run, &mut bad);
+        if matches!(c, '\u{FFFD}' | '\u{E000}'..='\u{F8FF}') || c.is_control() {
+            bad += 1;
+        }
+    }
+    end_run(&mut run, &mut bad);
+    bad >= 8 && bad * 4 > n
+}
+
+/// Read the whole page with OCR: no text at all, or junk text. Short real
+/// pages keep their own text (their pictures are still read).
+fn needs_page_ocr(text: &str) -> bool {
+    content_chars(text).next().is_none() || is_junk(text)
+}
+
+/// Draw page `p` and OCR it.
+fn page_text(doc: &PdfDocument, p: usize, engine: &Ocr) -> Result<String, String> {
+    let mut opts = RenderOptions::with_dpi(200); // pixel budget capped by pdf_oxide (16 MP)
+    opts.format = ImageFormat::RawRgba8;
+    let img = render_page(doc, p, &opts).map_err(|e| e.to_string())?;
+    let rgba = image::RgbaImage::from_raw(img.width, img.height, img.data)
+        .ok_or("page image has the wrong size")?;
+    engine.read(&image::DynamicImage::ImageRgba8(rgba).into_rgb8())
 }
 
 /// OCR text of each picture on page `p` that contains any.
 fn image_texts(
     doc: &PdfDocument,
     p: usize,
-    engine: &OcrEngine,
+    engine: &Ocr,
     budget: &mut usize,
     warnings: &mut Vec<String>,
 ) -> Vec<String> {
@@ -110,7 +209,7 @@ fn image_texts(
                 continue;
             }
         };
-        match ocr::read_text(engine, &rgb) {
+        match engine.read(&rgb) {
             Ok(t) if !t.is_empty() => texts.push(t),
             Ok(_) => {}
             Err(e) => warnings.push(format!("Page {}: OCR failed ({e}).", p + 1)),
@@ -179,5 +278,63 @@ mod tests {
         let (md, _) = convert(&fixture("pdf/mixed.pdf"), &opts).unwrap();
         assert!(md.contains("Real text heading line"), "{md}");
         assert!(md.contains("**Text in image:**\n\nScanned Notice"), "{md}");
+    }
+
+    #[test]
+    fn junk_detection() {
+        assert!(is_junk("???? ?? ??????? ab"));
+        assert!(is_junk(&"\u{FFFD}".repeat(9)));
+        assert!(!is_junk("# Real heading\n\nWhat? Yes."));
+        assert!(!is_junk("Q? A?"));
+        assert!(!is_junk("???"), "too few to judge");
+        assert!(!is_junk(""));
+        assert!(needs_page_ocr(""));
+        assert!(needs_page_ocr("---"));
+        assert!(
+            !needs_page_ocr("# Appendix A"),
+            "short real page keeps its text"
+        );
+        assert!(needs_page_ocr("??????????????????????????"));
+    }
+
+    #[test]
+    fn multi_page_blank_pdf_reports_ocr_problem() {
+        // Two image-only pages; OCR asked for with an invalid language.
+        let two = two_scanned_pages();
+        let o = ConvertOptions {
+            ocr_lang: Some("bad;x".into()),
+            ..Default::default()
+        };
+        let (md, w) = convert(&two, &o).unwrap();
+        assert_eq!(md, "", "blank pages must not become page breaks");
+        assert!(w.iter().any(|w| w.contains("not valid")), "{w:?}");
+        if crate::ocr::tests::tesseract_engine("eng").is_some() {
+            let zzz = ConvertOptions {
+                ocr_lang: Some("zzz".into()),
+                ..Default::default()
+            };
+            let (_, w) = convert(&two, &zzz).unwrap();
+            let fails: Vec<_> = w.iter().filter(|w| w.contains("OCR failed")).collect();
+            assert_eq!(fails.len(), 1, "{w:?}");
+            assert!(fails[0].contains("page(s) 1, 2:"), "{w:?}");
+        }
+        let (md, w) = convert(&two, &no_ocr()).unwrap();
+        assert_eq!(md, "");
+        assert_eq!(w.len(), 1, "{w:?}");
+    }
+
+    /// Two image-only pages (scripts/make_fixtures.py).
+    fn two_scanned_pages() -> Vec<u8> {
+        fixture("pdf/scanned2.pdf")
+    }
+
+    #[test]
+    fn tesseract_reads_scanned_pdf_page() {
+        let Some(e) = crate::ocr::tests::tesseract_engine("eng") else {
+            return;
+        };
+        let doc = PdfDocument::from_bytes(fixture("pdf/scanned.pdf")).unwrap();
+        let text = page_text(&doc, 0, &e).unwrap();
+        assert!(text.contains("The library opens at nine."), "{text}");
     }
 }

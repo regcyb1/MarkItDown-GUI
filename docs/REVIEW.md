@@ -2,42 +2,47 @@
 
 > Reviewer writes this. Reviewer never edits source files. Reset to this template after merge.
 
-**Task:** T7.11 Blank output
+**Task:** T7.12 Page OCR + optional Tesseract languages
 **Round:** 2
 **Verdict:** APPROVE
 
 ## Checks run
 
-Re-reviewed only the round 2 commit (`git show HEAD`, 55d28de).
+Re-reviewed `git show 7eeb773` against the round 1 findings and re-ran every round 1 repro. Tesseract 5.5 (`eng` only) is installed.
 
 | Check | Result |
 |---|---|
 | Root `cargo fmt --all -- --check` | PASS |
 | Root `cargo clippy --workspace --all-targets -- -D warnings` | PASS, zero warnings |
-| Root `cargo test --workspace` | PASS: 11 CLI (+`watch_skips_blank_results`), 57 core unit, 6 parity, 8 doc tests |
-| Manual repro: `docdrop watch in -o out --no-ocr --backend native`, then drop `scanned.pdf` | Now logs `FAIL … no text found, nothing written (No text found. The PDF may be scanned; turn on OCR to read it.)`; `out/` stays empty |
-| Manual: `docdrop scanned.pdf --stdout --no-ocr --backend native` | Prints a blank line, the warning on stderr, `ok`, exit 0 |
+| Root `cargo test --workspace` | PASS: 11 CLI, 62 core unit (+`multi_page_blank_pdf_reports_ocr_problem`), 6 parity (new `scanned2` fixture/golden), 8 doc tests |
+| Repro: 2-page blank PDF, `--ocr-lang "bad;x"` | `FAIL … no text found, nothing written (… OCR language "bad;x" is not valid …)`, exit 1, no file written |
+| Repro: same, `--ocr-lang zzz`; also `fixtures/pdf/scanned2.pdf` | `FAIL … nothing written`, with the language-pack reason shown, no file written |
+| New repro: page 1 has text, page 2 is blank, `--ocr-lang "bad;x"` | Text kept, plus warning `1 page(s) without text were not read. OCR language "bad;x" is not valid …` |
+| Repro: "Appendix A" / "Total: $1,250.00" / "Q? A?" PDF, OCR off and on | All three pages kept with their `#` headings, identical with and without OCR, no junk warning |
 
-The app was not re-run: this commit does not touch `app/`, and round 1 already verified the app path.
+This commit does not touch `app/`, so the app checks from round 1 still stand.
 
 ## Previous findings verified
 
-| Round-1 finding | Result |
+| Round 1 finding | Result |
 |---|---|
-| 1 BLOCKING: `watch` writes empty `.md` | FIXED. The blank check is now inside `write_markdown` (`main.rs`), which both `convert_one` and `watch.rs` call. The new test drops a blank PDF and a CSV together and asserts that only `drop.md` appears. My repro confirms it |
-| 2 SUGGESTION: "Use Auto" hint under Auto rescue | FIXED. The condition is now `opts.backend == BackendChoice::Python`. The test adds an Auto case (broken PDF rescued by blank fake python) and asserts the hint is absent |
-| 3 SUGGESTION: silent blank `--stdout` | FIXED as proposed. Warnings now go to stderr in stdout mode; stdout stays clean for piping. Exit status is still 0, which is acceptable since the task only covers writing files |
+| 1 BLOCKING: OCR problem hidden on multi-page PDFs; `---`-only `.md` | FIXED. All-blank pages now give `""`, so the "no text" warnings and T7.11's no-write rule apply. When some pages needed OCR and none could run, a new `needed > 0 && engine.is_none()` branch reports the reason (invalid language, Tesseract or models missing). Covered by the test plus my repros |
+| 2 Junk filter drops short real pages with `?` | FIXED. `?` counts only in runs of 3 or more, and a page needs at least 8 bad characters to be junk. "Q? A?" is kept. CorelDRAW-style junk still trips the filter because whitespace is ignored, so `??? ?? ????` forms one run |
+| 3 Short real pages replaced by OCR text | FIXED. `needs_page_ocr` is now "no visible text, or junk", so "# Appendix A" keeps its heading. Short pages still get their pictures OCR'd on the image path |
+| 4 Duplicate per-page OCR warnings | **Partly fixed.** Exact duplicates are removed, but per-page messages include the page number (`Page 1: …`, `Page 2: …`), so they stay distinct. With a missing language pack, a 151-page scan still lists 151 near-identical lines (2 in my 2-page repro). Non-blocking; see below |
 
 ## Findings
 
 No blocking findings.
 
-**NIT:** `crates/cli/src/main.rs` `write_markdown` now has two `///` summary lines, the old "Write Markdown next to the source…" and the new one. Merge them when convenient.
+**SUGGESTION — Finding 4 is still open.** `crates/core/src/converter/pdf.rs` (`Page {}: OCR failed ({e}).` in the page loop and in `image_texts`). Fix: group by reason, e.g. collect `e -> Vec<page>` and emit "OCR failed on pages 1–151: …". Or stop page OCR after the first Tesseract start/language error, since every later page will fail the same way.
+
+**NIT:** if the last page is blank and earlier pages have text, the output ends with a stray `---` separator (seen in the new repro). Cosmetic only; dropping trailing empty pages before the join would fix it.
 
 ## Scope and security check
 
-The changes are limited to the CLI and router plus tests. No core `unwrap`/`panic`/`println`. The watch test kills its child process on every path before asserting.
+The changes are confined to `pdf.rs`, a new synthetic fixture plus golden, and the fixture script. No new subprocess or path handling. No core `unwrap`/`panic`/`println`. The dedupe uses a `HashSet` on warning strings and preserves order.
 
 ## Summary
 
-APPROVE. All three round 1 findings are fixed and verified, including a manual re-run of the watch repro. Only `docs/REVIEW.md` was modified by this review.
+APPROVE. The blocker and both important suggestions are fixed and verified by re-running each repro. One non-blocking suggestion remains: per-page OCR failures are still repeated once per page. Only `docs/REVIEW.md` was modified by this review.
