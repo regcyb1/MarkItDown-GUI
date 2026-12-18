@@ -1,0 +1,31 @@
+name: Bug report
+description: A file converts wrongly, or DocDrop crashes or misbehaves
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you got.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: DocDrop version and OS
+      placeholder: 0.1.0, macOS 15 / Windows 11 / Ubuntu 24.04
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options: [Desktop app, CLI]
+  - type: textarea
+    id: file
+    attributes:
+      label: Sample file
+      description: Attach a file that shows the problem. **Remove any personal or confidential data first.**
+  - type: textarea
+    id: output
+    attributes:
+      label: Markdown or error output
+      render: markdown

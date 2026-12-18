@@ -75,15 +75,15 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 
 ## Phase 5 — Release
 
-- [ ] **T5.1 Windows installer** via `tauri build`; GitHub Release workflow on tag `v*`.
-- [ ] **T5.2 User guide** in README with screenshots.
-- [ ] **T5.3 Changelog** (`CHANGELOG.md`, Keep a Changelog style).
+- [x] **T5.1 Windows installer** via `tauri build`; GitHub Release workflow on tag `v*`.
+- [ ] **T5.2 User guide** in README with screenshots. *(guide text done; screenshots still missing)*
+- [x] **T5.3 Changelog** (`CHANGELOG.md`, Keep a Changelog style).
 
 ## Phase 6 — Later
 
 - [ ] **T6.1 MCP server mode** (`docdrop mcp`) exposing `convert_to_markdown(uri)` via `rmcp`, stdio transport.
 - [x] **T6.2 Evaluate native PDF** crates against golden outputs; decide in DECISIONS.md. *(done in T7.1, ADR-007)*
-- [ ] **T6.3 macOS / Linux builds.**
+- [x] **T6.3 macOS / Linux builds.** *(release workflow, T5.1)*
 
 ## Phase 7 — Rust first (owner request)
 
@@ -99,3 +99,4 @@ One task per loop. Agents: add new tasks at the bottom of the right phase; never
 - [ ] **T7.10 Copy anytomd .xls describer bug upstream** — anytomd fails on legacy `.xls` when an `image_describer` is set (we skip OCR there); report/fix upstream.
 - [x] **T7.11 Blank output** — never write an empty `.md`: core warns (with a hint to use Auto when forced MarkItDown finds nothing), CLI reports a failure, app shows the reason.
 - [ ] **T7.12 Non-Latin OCR / broken font maps** — PDFs whose fonts lack a Unicode map (e.g. CorelDRAW Devanagari) extract as `????`; `ocrs` reads Latin script only. Options: detect garbage text and OCR the page; Devanagari-capable OCR (Tesseract `nep`/`hin`, not pure Rust). Owner decision needed.
+- [ ] **T5.4 Code signing** — Apple Developer ID + notarization, Windows signing; secrets in GitHub Actions.
