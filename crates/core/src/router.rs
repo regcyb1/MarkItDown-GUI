@@ -15,6 +15,10 @@ pub struct Router {
     pub python: PythonBackend,
 }
 
+/// Warning when forced MarkItDown returns nothing for a format the built-in converter reads.
+pub const NO_TEXT_PYTHON: &str = "MarkItDown found no text. Use the Auto (built-in) converter: \
+     it can also read scanned pages with OCR.";
+
 impl Router {
     /// Detect, pick a backend and convert (backends enforce the input limits).
     pub fn convert(
@@ -28,7 +32,7 @@ impl Router {
         tracing::debug!(%format, backend = backend.name(), "converting");
         let result = backend.convert(bytes, format, ext_hint, opts);
         // Auto rescue: if the Rust converter fails on a file, let MarkItDown try.
-        match result {
+        let mut r = match result {
             Err(ConvertError::ConversionFailed {
                 backend: "native",
                 message,
@@ -37,10 +41,19 @@ impl Router {
                 r.warnings.push(format!(
                     "The built-in converter failed ({message}); MarkItDown was used instead."
                 ));
-                Ok(r)
+                r
             }
-            other => other,
+            other => other?,
+        };
+        if r.markdown.trim().is_empty() {
+            // Say why the output is blank, and how to do better when there's a way.
+            if opts.backend == BackendChoice::Python && self.native.supports(format) {
+                r.warnings.push(NO_TEXT_PYTHON.into());
+            } else if r.warnings.is_empty() {
+                r.warnings.push("No text found in this file.".into());
+            }
         }
+        Ok(r)
     }
 
     fn pick(&self, format: Format, choice: BackendChoice) -> Result<&dyn Converter, ConvertError> {
@@ -189,6 +202,30 @@ mod tests {
             .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
             .unwrap();
         assert_eq!((out.backend_used, out.format), ("python", Format::Pdf));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn blank_python_output_gets_a_hint() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fake");
+        std::fs::write(&p, "#!/bin/sh\necho\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let out = router(p.to_str().unwrap())
+            .convert(CSV, Some("csv"), &opts(BackendChoice::Python))
+            .unwrap();
+        assert_eq!(out.warnings, [NO_TEXT_PYTHON]);
+        // Under Auto (rescue of a broken PDF) the hint would be wrong: no "use Auto".
+        let out = router(p.to_str().unwrap())
+            .convert(PDF, Some("pdf"), &opts(BackendChoice::Auto))
+            .unwrap();
+        assert_eq!(out.backend_used, "python");
+        assert!(
+            !out.warnings.iter().any(|w| w == NO_TEXT_PYTHON),
+            "{:?}",
+            out.warnings
+        );
     }
 
     #[cfg(unix)]
