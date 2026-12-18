@@ -7,8 +7,9 @@
 **Drop documents in, get clean Markdown out** — ready to paste into Claude, ChatGPT or a local model.
 Fast, local and offline. Written in Rust, with a small desktop app (Tauri 2) and a command-line tool.
 
-- **Many formats, pure Rust:** PDF, Word (DOCX), PowerPoint (PPTX), Excel (XLSX, XLS), CSV, JSON,
-  HTML, text and images (JPG, PNG, GIF, WebP, BMP, TIFF). No Python needed.
+- **Many formats, pure Rust:** PDF, Word (DOCX), PowerPoint (PPTX), Excel (XLSX, XLS), EPUB,
+  Outlook (MSG), ZIP (every file inside), CSV, JSON, HTML, XML, RSS/Atom, Jupyter notebooks,
+  source code, text and images (JPG, PNG, GIF, WebP, BMP, TIFF). No Python needed.
 - **Built-in OCR:** reads text in images, scanned PDF pages and pictures inside Office files.
 - **Desktop app:** drag and drop, live preview, copy or save, watch a folder, menu-bar / tray icon.
 - **CLI:** convert files and folders, print to stdout, or watch a folder.

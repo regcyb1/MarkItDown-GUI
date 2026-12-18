@@ -27,7 +27,8 @@ pub use ocr::{find_ocr_models, DETECTION_MODEL, RECOGNITION_MODEL};
 pub use output::write_output;
 pub use router::Router;
 pub use types::{
-    has_folder_extension, BackendChoice, ConvertOptions, ConvertResult, Format, FOLDER_EXTENSIONS,
+    has_folder_extension, BackendChoice, ConvertOptions, ConvertResult, Format, CODE_EXTENSIONS,
+    FOLDER_EXTENSIONS,
 };
 
 /// Convert a file on disk. The size limit is checked before the file is read.

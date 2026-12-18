@@ -38,6 +38,10 @@ pub fn detect_format(bytes: &[u8], ext_hint: Option<&str>) -> Format {
         "json" => return Format::Json,
         "html" | "htm" | "xhtml" => return Format::Html,
         "txt" | "text" | "md" | "markdown" | "log" => return Format::Txt,
+        "ipynb" => return Format::Ipynb,
+        "rss" | "atom" => return Format::Rss,
+        "xml" => return xml_kind(bytes),
+        e if crate::CODE_EXTENSIONS.contains(&e) => return Format::Code,
         "" => {}
         // A known binary/other extension whose magic bytes did not match.
         _ => return Format::Unknown,
@@ -68,17 +72,31 @@ fn detect_zip(bytes: &[u8]) -> Format {
         Format::Pptx
     } else if has("xl/workbook.xml") {
         Format::Xlsx
+    } else if has("META-INF/container.xml") && has("mimetype") {
+        Format::Epub
     } else {
-        Format::Unknown
+        Format::Zip
     }
 }
 
 fn detect_ole(bytes: &[u8], ext: &str) -> Format {
     match ext {
         "xls" => Format::Xls,
+        "msg" => Format::Msg,
         "" if contains_utf16(bytes, "Workbook") || contains_utf16(bytes, "Book") => Format::Xls,
-        // .doc, .ppt, .msg and other OLE files: python backend only.
+        "" if contains_utf16(bytes, "__substg1.0_") => Format::Msg,
+        // .doc, .ppt and other OLE files: python backend only.
         _ => Format::Unknown,
+    }
+}
+
+/// RSS/Atom feeds vs other XML, from the start of the document.
+fn xml_kind(bytes: &[u8]) -> Format {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).to_ascii_lowercase();
+    if head.contains("<rss") || head.contains("<rdf:rdf") || head.contains("<feed") {
+        Format::Rss
+    } else {
+        Format::Xml
     }
 }
 
@@ -95,6 +113,10 @@ fn sniff_text(bytes: &[u8]) -> Format {
     let head = t.get(..t.len().min(1024)).unwrap_or(t).to_ascii_lowercase();
     if head.starts_with("<!doctype html") || head.contains("<html") {
         Format::Html
+    } else if head.starts_with("<?xml") {
+        xml_kind(bytes)
+    } else if t.starts_with('{') && head.contains("\"cells\"") && t.contains("\"nbformat\"") {
+        Format::Ipynb
     } else if t.starts_with('{') || t.starts_with('[') {
         Format::Json
     } else {
@@ -128,6 +150,13 @@ mod tests {
             ("pdf/sample.pdf", "pdf", Format::Pdf),
             ("jpg/sample.jpg", "jpg", Format::Image),
             ("png/sample.png", "png", Format::Image),
+            ("epub/sample.epub", "epub", Format::Epub),
+            ("zip/sample.zip", "zip", Format::Zip),
+            ("rss/sample.rss", "rss", Format::Rss),
+            ("rss/feed.atom", "atom", Format::Rss),
+            ("ipynb/sample.ipynb", "ipynb", Format::Ipynb),
+            ("xml/sample.xml", "xml", Format::Xml),
+            ("py/sample.py", "py", Format::Code),
         ] {
             assert_eq!(detect_format(&fixture(rel), Some(ext)), want, "{rel}");
         }
@@ -188,6 +217,29 @@ mod tests {
         assert_eq!(
             detect_format(&fixture("xls/sample.xls"), Some("doc")),
             Format::Unknown
+        );
+    }
+
+    #[test]
+    fn new_formats_by_content_alone() {
+        assert_eq!(
+            detect_format(&fixture("epub/sample.epub"), None),
+            Format::Epub
+        );
+        assert_eq!(
+            detect_format(&fixture("zip/sample.zip"), Some("bin")),
+            Format::Zip
+        );
+        assert_eq!(detect_format(&fixture("rss/feed.atom"), None), Format::Rss);
+        assert_eq!(detect_format(&fixture("xml/sample.xml"), None), Format::Xml);
+        assert_eq!(
+            detect_format(&fixture("ipynb/sample.ipynb"), None),
+            Format::Ipynb
+        );
+        assert_eq!(
+            detect_format(br#"{"cells": 1}"#, None),
+            Format::Json,
+            "needs nbformat too"
         );
     }
 }

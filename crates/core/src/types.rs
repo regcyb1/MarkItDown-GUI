@@ -6,7 +6,16 @@ use std::fmt;
 /// `.md` is left out so DocDrop never re-converts its own output.
 pub const FOLDER_EXTENSIONS: &[&str] = &[
     "docx", "pptx", "xlsx", "xls", "csv", "json", "html", "htm", "txt", "pdf", "jpg", "jpeg",
-    "png", "gif", "webp", "bmp", "tif", "tiff",
+    "png", "gif", "webp", "bmp", "tif", "tiff", "epub", "zip", "ipynb", "xml", "rss", "atom",
+    "msg",
+];
+
+/// Source-code extensions converted to fenced code blocks (explicit files only;
+/// folder scans skip them so a whole source tree isn't converted by accident).
+pub const CODE_EXTENSIONS: &[&str] = &[
+    "py", "rs", "js", "mjs", "ts", "tsx", "jsx", "go", "java", "kt", "c", "h", "cpp", "hpp", "cc",
+    "cs", "rb", "php", "swift", "sh", "bash", "zsh", "sql", "yaml", "yml", "toml", "ini", "css",
+    "scss", "lua", "r", "scala", "dart", "pl", "ps1",
 ];
 
 /// True if `path` has one of [`FOLDER_EXTENSIONS`] (case-insensitive).
@@ -44,6 +53,20 @@ pub enum Format {
     Pdf,
     /// Raster image (PNG, JPEG, GIF, WebP, BMP, TIFF): size and EXIF metadata.
     Image,
+    /// Jupyter notebook.
+    Ipynb,
+    /// Generic XML.
+    Xml,
+    /// RSS or Atom feed.
+    Rss,
+    /// Source code (language from the file extension).
+    Code,
+    /// EPUB e-book.
+    Epub,
+    /// ZIP archive: each supported file inside is converted.
+    Zip,
+    /// Outlook message.
+    Msg,
     /// Anything else; only the python backend may handle it.
     Unknown,
 }
@@ -66,6 +89,13 @@ impl Format {
             Format::Txt => "txt",
             Format::Pdf => "pdf",
             Format::Image => "png",
+            Format::Ipynb => "ipynb",
+            Format::Xml => "xml",
+            Format::Rss => "rss",
+            Format::Code => "txt",
+            Format::Epub => "epub",
+            Format::Zip => "zip",
+            Format::Msg => "msg",
             Format::Unknown => "bin",
         }
     }
@@ -81,6 +111,7 @@ impl fmt::Display for Format {
         match self {
             Format::Unknown => f.write_str("Unknown"),
             Format::Image => f.write_str("Image"),
+            Format::Code => f.write_str("Code"),
             other => f.write_str(&other.extension().to_ascii_uppercase()),
         }
     }

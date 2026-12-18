@@ -237,3 +237,18 @@ Manual: opened the built `.app`; a real PDF dropped in converted (PDF via python
 | 2 | Junk filter dropped real "Q? A?" | `?` counts only in runs ≥3; needs ≥8 bad chars and >25%. |
 | 3 | Short real pages replaced by OCR | Whole-page OCR only for pages with no text or junk; short pages keep text (+ picture OCR). |
 | 4 | Same OCR failure repeated per page | Warnings de-duplicated. |
+
+---
+
+**Task:** T7.5 more native formats   **Branch:** task/T7.5-more-formats   **Round:** 1
+
+- New `Format`s: Ipynb, Xml, Rss, Code, Epub, Zip, Msg (detect by content first: EPUB/ZIP by zip contents,
+  MSG by OLE + `__substg1.0_`, RSS/Atom by root element, notebooks by `cells`+`nbformat`).
+- `converter/xml.rs` (quick-xml, already in tree via anytomd; no DTD/external entities), `epub.rs`
+  (container → OPF → spine; hrefs resolved inside the archive only), `archive.rs` (ZIP: each entry via
+  NativeBackend, one level, `## File:` sections, entries never touch disk), `rss.rs`, `msg.rs` (**new dep
+  `cfb`**, small pure-Rust OLE reader; streams capped 32 MB; attachments listed only).
+- Ipynb/Xml/Code go to anytomd (Code passes the real extension for the fence language).
+- Fixtures + MarkItDown goldens for each; parity floors set from measured scores (xml floor 0: upstream
+  echoes raw XML, we pretty-print).
+- Known: ZIP entries each get the full per-file limits (bounded by outer zip-bomb check + entry count).

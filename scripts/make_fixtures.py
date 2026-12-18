@@ -161,8 +161,60 @@ def scans():
     d.save(OUT / "docx" / "poster.docx")
 
 
+def more_formats():
+    """EPUB, ZIP, RSS, Atom, notebook, XML and code samples (all synthetic)."""
+    import json as _json, zipfile
+    for d in ["epub", "zip", "rss", "ipynb", "xml", "py"]:
+        (OUT / d).mkdir(parents=True, exist_ok=True)
+    chapters = [("ch1.xhtml", "Chapter One", "The garden opened in spring."),
+                ("ch2.xhtml", "Chapter Two", "Volunteers planted beans and kale.")]
+    with zipfile.ZipFile(OUT / "epub" / "sample.epub", "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")  # stored, first
+        z.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" '
+                   'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+                   '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+                   '</rootfiles></container>')
+        items = "".join(f'<item id="c{i}" href="{n}" media-type="application/xhtml+xml"/>'
+                        for i, (n, _, _) in enumerate(chapters))
+        spine = "".join(f'<itemref idref="c{i}"/>' for i in range(len(chapters)))
+        z.writestr("OEBPS/content.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" '
+                   'version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                   '<dc:title>Garden Diary</dc:title><dc:creator>Sample Author</dc:creator></metadata>'
+                   f'<manifest>{items}</manifest><spine>{spine}</spine></package>')
+        for n, h, p in chapters:
+            z.writestr(f"OEBPS/{n}", f'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml">'
+                       f'<head><title>{h}</title></head><body><h1>{h}</h1><p>{p}</p></body></html>')
+    with zipfile.ZipFile(OUT / "zip" / "sample.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(OUT / "csv" / "sample.csv", "data/sample.csv")
+        z.write(OUT / "html" / "sample.html", "page.html")
+        z.write(OUT / "docx" / "sample.docx", "docs/sample.docx")
+    items = [("First harvest", "Mon, 06 May 2024 09:00:00 GMT", "https://example.com/1",
+              "<p>We picked <b>radishes</b>.</p>"),
+             ("Rain delay", "Tue, 07 May 2024 09:00:00 GMT", "https://example.com/2", "Too wet to dig.")]
+    rss = "".join(f"<item><title>{t}</title><link>{l}</link><pubDate>{d}</pubDate>"
+                  f"<description><![CDATA[{b}]]></description></item>" for t, d, l, b in items)
+    (OUT / "rss" / "sample.rss").write_text('<?xml version="1.0"?><rss version="2.0"><channel>'
+        '<title>Garden News</title><link>https://example.com</link>'
+        f'<description>Updates from the plot.</description>{rss}</channel></rss>')
+    atom = "".join(f'<entry><title>{t}</title><link href="{l}"/><updated>2024-05-0{i+6}T09:00:00Z</updated>'
+                   f'<summary>{b if "<" not in b else "We picked radishes."}</summary></entry>'
+                   for i, (t, d, l, b) in enumerate(items))
+    (OUT / "rss" / "feed.atom").write_text('<?xml version="1.0" encoding="utf-8"?>'
+        '<feed xmlns="http://www.w3.org/2005/Atom"><title>Garden Atom</title>'
+        f'<updated>2024-05-07T09:00:00Z</updated>{atom}</feed>')
+    nb = {"nbformat": 4, "nbformat_minor": 5, "metadata": {"kernelspec": {"name": "python3", "language": "python"}},
+          "cells": [{"cell_type": "markdown", "metadata": {}, "source": ["# Plot yields\n", "Simple sums."]},
+                    {"cell_type": "code", "metadata": {}, "execution_count": 1, "outputs": [],
+                     "source": ["beans = [3, 4, 5]\n", "print(sum(beans))"]}]}
+    (OUT / "ipynb" / "sample.ipynb").write_text(_json.dumps(nb, indent=1))
+    (OUT / "xml" / "sample.xml").write_text('<?xml version="1.0"?><plots><plot id="1"><crop>Beans</crop>'
+        '<rows>3</rows></plot><plot id="2"><crop>Kale</crop><rows>2</rows></plot></plots>')
+    (OUT / "py" / "sample.py").write_text('def total(rows):\n    """Sum the rows."""\n    return sum(rows)\n\n\n'
+        'print(total([3, 4, 5]))\n')
+
+
 if __name__ == "__main__":
     for d in ["docx", "pptx", "xlsx", "xls", "csv", "json", "html", "txt", "pdf", "jpg", "png"]:
         (OUT / d).mkdir(parents=True, exist_ok=True)
-    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images(); scans()
+    docx(); pptx(); xlsx(); xls(); text_formats(); pdf(); pdf_rich(); images(); scans(); more_formats()
     print("fixtures written to", OUT)

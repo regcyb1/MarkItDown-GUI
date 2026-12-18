@@ -30,7 +30,7 @@ impl Converter for NativeBackend {
         &self,
         input: &[u8],
         format: Format,
-        _ext_hint: Option<&str>,
+        ext_hint: Option<&str>,
         opts: &ConvertOptions,
     ) -> Result<ConvertResult, ConvertError> {
         if !self.supports(format) {
@@ -46,7 +46,26 @@ impl Converter for NativeBackend {
                 let (md, w) = super::image::convert(input, opts)?;
                 (md, None, w)
             }
-            _ => office_and_text(input, format, opts)?,
+            Format::Epub => super::epub::convert(input, opts)?,
+            Format::Zip => {
+                let (md, w) = super::archive::convert(input, opts)?;
+                (md, None, w)
+            }
+            Format::Rss => {
+                let (md, title) = super::rss::convert(input, opts)?;
+                (md, title, Vec::new())
+            }
+            Format::Msg => {
+                let (md, title) = super::msg::convert(input, opts)?;
+                (md, title, Vec::new())
+            }
+            Format::Code => {
+                // anytomd picks the code-fence language from the extension.
+                let ext = ext_hint.map(|e| e.trim_start_matches('.').to_ascii_lowercase());
+                let ext = ext.filter(|e| crate::CODE_EXTENSIONS.contains(&e.as_str()));
+                office_and_text(input, format, ext.as_deref().unwrap_or("txt"), opts)?
+            }
+            _ => office_and_text(input, format, format.extension(), opts)?,
         };
         Ok(ConvertResult {
             markdown,
@@ -62,6 +81,7 @@ impl Converter for NativeBackend {
 fn office_and_text(
     input: &[u8],
     format: Format,
+    ext: &str,
     opts: &ConvertOptions,
 ) -> Result<(String, Option<String>, Vec<String>), ConvertError> {
     {
@@ -84,7 +104,7 @@ fn office_and_text(
             image_describer: describer,
             ..Default::default()
         };
-        let r = anytomd::convert_bytes(input, format.extension(), &options).map_err(|e| {
+        let r = anytomd::convert_bytes(input, ext, &options).map_err(|e| {
             ConvertError::ConversionFailed {
                 backend: "native",
                 message: e.to_string(),
@@ -92,6 +112,17 @@ fn office_and_text(
         })?;
         Ok((r.markdown, r.title, office_warnings(r.warnings)))
     }
+}
+
+/// HTML (bytes) → Markdown with the same limits as other conversions.
+pub(crate) fn html_to_markdown(html: &[u8], opts: &ConvertOptions) -> Result<String, String> {
+    let options = anytomd::ConversionOptions {
+        max_input_bytes: usize::try_from(opts.max_input_bytes).unwrap_or(usize::MAX),
+        ..Default::default()
+    };
+    anytomd::convert_bytes(html, "html", &options)
+        .map(|r| r.markdown)
+        .map_err(|e| e.to_string())
 }
 
 /// Drop "no text in picture" notes; collapse "OCR unavailable" and "too many

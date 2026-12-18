@@ -18,15 +18,22 @@ const THRESHOLD: f64 = 0.90;
 const FLOORS: &[(&str, f64, bool)] = &[
     ("csv", 1.0, true),
     ("docx", 0.6, false),
+    ("epub", 0.6, false),
+    ("ipynb", 1.0, true),
     ("html", 1.0, true),
     ("jpg", 0.9, false),
     ("json", 0.65, true),
     ("pdf", 0.05, false),
     ("png", 1.0, true),
     ("pptx", 0.5, false),
+    ("py", 0.8, true),
+    ("rss", 0.7, true),
     ("txt", 1.0, true),
     ("xls", 0.8, true),
     ("xlsx", 0.8, true),
+    // MarkItDown echoes XML raw; we pretty-print it in a fenced block.
+    ("xml", 0.0, false),
+    ("zip", 0.5, false),
 ];
 
 /// Markdown-equivalent normalisation: trim, collapse spaces, drop blank lines,
